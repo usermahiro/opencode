@@ -115,6 +115,8 @@ class Prefs(ctx: Context) {
     var keepAwake by bool("keep_awake", true)
     var autoStartServer by bool("auto_start", true)
     var noSeccomp by bool("no_seccomp", false)
+    /** Permission-denied retries through su (KernelSU/Magisk): any folder becomes usable with root granted. */
+    var rootFallback by bool("root_fallback", true)
     var runtimeReady by bool("runtime_ready", false)
     var opencodeVersion by str("opencode_version", "")
 
@@ -124,7 +126,6 @@ class Prefs(ctx: Context) {
     var variant by str("model_variant", "")
     var agent by str("agent", "build")
     var permissionMode by str("permission_mode", "auto")  // ask | edits | auto
-    var rootFallback by bool("root_fallback", true)       // retry denied file/exec operations through su (KernelSU/Magisk)
     var currentDir by str("current_dir", "/root/work")
     var pinned by str("pinned", "")
 

@@ -2,6 +2,7 @@ package com.celoext.api
 
 import com.celoext.Graph
 import com.celoext.data.Prefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -40,6 +41,16 @@ class OpenCodeApi(private val prefs: Prefs) {
         /** The server rejects any `limit` above 200 ("Expected a value less than or equal to 200"), so never send more. */
         const val MAX_LIMIT = 200
         fun pageLimit(n: Int) = n.coerceIn(1, MAX_LIMIT)
+
+        /**
+         * SSE has no keepalive of its own and OkHttp's pingInterval only applies to WebSockets, so
+         * this is what notices a stream that died without closing. It must stay above the server's
+         * heartbeat interval, otherwise a healthy stream is torn down and reloaded again and again.
+         */
+        const val STREAM_READ_TIMEOUT = 30L
+
+        /** Attempts for a read: one try plus two retries, enough to ride out a Wi-Fi hiccup. */
+        const val CALL_ATTEMPTS = 3
     }
 
     val baseUrl get() = Graph.devices.active()?.url ?: "http://127.0.0.1:${prefs.serverPort}"
@@ -52,8 +63,8 @@ class OpenCodeApi(private val prefs: Prefs) {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    /** SSE client: the server sends heartbeats, 30 s silence triggers reconnect. */
-    val streamHttp: OkHttpClient = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
+    /** SSE client: the server sends heartbeats, [STREAM_READ_TIMEOUT] seconds of silence triggers reconnect. */
+    val streamHttp: OkHttpClient = http.newBuilder().readTimeout(STREAM_READ_TIMEOUT, TimeUnit.SECONDS).build()
 
     private val permissionSessions = ConcurrentHashMap<String, String>()
     private val formCache = ConcurrentHashMap<String, JsonObject>()
@@ -84,11 +95,25 @@ class OpenCodeApi(private val prefs: Prefs) {
         val rb = body?.let { OcJson.encodeToString(JsonElement.serializer(), it).toRequestBody(jsonType) }
             ?: if (method == "GET" || method == "DELETE" && body == null) null else "{}".toRequestBody(jsonType)
         val req = request(path, query).method(method, rb).build()
-        return http.newCall(req).await().use { r ->
-            val text = withContext(Dispatchers.IO) { r.body.string() }
-            if (!r.isSuccessful) throw ApiException(r.code, errorText(text, r.code))
-            if (text.isBlank()) null else runCatching { OcJson.parseToJsonElement(text) }.getOrNull()
+        var attempt = 0
+        while (true) {
+            try {
+                return attemptJson(req)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // One dropped packet used to fail a whole screen load, and the list stayed empty
+                // until the user pulled to refresh. Reads are safe to repeat; writes are not.
+                if (!isRetryableCall(method, e) || ++attempt >= CALL_ATTEMPTS) throw e
+                delay(retryDelay(attempt))
+            }
         }
+    }
+
+    private suspend fun attemptJson(req: Request): JsonElement? = http.newCall(req).await().use { r ->
+        val text = withContext(Dispatchers.IO) { r.body.string() }
+        if (!r.isSuccessful) throw ApiException(r.code, errorText(text, r.code))
+        if (text.isBlank()) null else runCatching { OcJson.parseToJsonElement(text) }.getOrNull()
     }
 
     private suspend fun callRaw(
@@ -111,8 +136,13 @@ class OpenCodeApi(private val prefs: Prefs) {
         return msg ?: "HTTP $code" + body.take(200).let { if (it.isBlank()) "" else ": $it" }
     }
 
-    private fun dir(d: String?) = if (d.isNullOrBlank()) emptyMap() else mapOf("directory" to d)
-    private fun loc(d: String?) = if (d.isNullOrBlank()) emptyMap() else mapOf("location[directory]" to d)
+    // Directory arguments: the app stores the classic /root layout everywhere, the native server
+    // sees its real Android home, so translate on the way in and back on the way out. A remote
+    // device keeps its own layout untouched.
+    private fun dir(d: String?) = if (d.isNullOrBlank()) emptyMap()
+        else mapOf("directory" to if (Graph.devices.isRemote) d else Graph.paths.serverPath(d))
+    private fun loc(d: String?) = if (d.isNullOrBlank()) emptyMap()
+        else mapOf("location[directory]" to if (Graph.devices.isRemote) d else Graph.paths.serverPath(d))
 
     // ---------- server ----------
 
@@ -166,7 +196,7 @@ class OpenCodeApi(private val prefs: Prefs) {
 
     suspend fun createSession(directory: String, title: String? = null, permission: JsonArray? = null): Session {
         val body = buildJsonObject {
-            putJsonObject("location") { put("directory", directory) }
+            putJsonObject("location") { put("directory", if (Graph.devices.isRemote) directory else Graph.paths.serverPath(directory)) }
             title?.let { put("title", it) }
             permission?.let { put("permissions", it) }
         }
@@ -338,9 +368,17 @@ class OpenCodeApi(private val prefs: Prefs) {
     }
 
     suspend fun replyQuestion(requestId: String, directory: String?, answers: List<List<String>>, sessionId: String? = null) {
-        val form = formCache[requestId]
+        // The form usually arrives over SSE (question.asked) and is then never fetched, so the
+        // cache can be empty here. GET /api/form fills it; without the fields the answer would be
+        // an empty object, which the server accepts (204) and the agent sees as "no answer".
+        var form = formCache[requestId]
+        if (form == null) {
+            runCatching { questions(directory) }
+            form = formCache[requestId]
+        }
         val sid = sessionId ?: form?.str("sessionID") ?: return
         val fields = form?.arr("fields").orEmpty()
+        if (fields.isEmpty()) throw ApiException(404, "The question is no longer open")
         val answerMap = buildJsonObject {
             fields.forEachIndexed { idx, fEl ->
                 val f = fEl as? JsonObject ?: return@forEachIndexed
@@ -349,7 +387,8 @@ class OpenCodeApi(private val prefs: Prefs) {
                 val given = answers.getOrNull(idx).orEmpty()
                 when (type) {
                     "multiselect" -> putJsonArray(key) { given.forEach { add(JsonPrimitive(it)) } }
-                    "boolean" -> put(key, given.firstOrNull() == "true")
+                    // The panel collects free text for booleans too: accept the usual spellings.
+                    "boolean" -> put(key, given.firstOrNull()?.let { it.equals("true", true) || it.equals("yes", true) || it.equals("ya", true) || it == "1" } ?: false)
                     "number", "integer" -> put(key, given.firstOrNull()?.toDoubleOrNull() ?: 0)
                     else -> put(key, given.firstOrNull() ?: "")
                 }
@@ -358,6 +397,12 @@ class OpenCodeApi(private val prefs: Prefs) {
         call("POST", "/api/session/$sid/form/$requestId/reply", loc(directory), buildJsonObject {
             put("answer", answerMap)
         })
+    }
+
+    /** Remembers the raw form JSON behind a `question.asked` event, so replyQuestion can map the answers onto the field keys. */
+    fun cacheForm(form: JsonObject) {
+        val id = form.str("id") ?: return
+        if (id.startsWith("frm_")) formCache[id] = form
     }
 
     suspend fun rejectQuestion(requestId: String, directory: String?, sessionId: String? = null) {
@@ -440,6 +485,25 @@ class OpenCodeApi(private val prefs: Prefs) {
                 cObj.str("id")?.let { cid -> call("DELETE", "/api/credential/$cid") }
             }
         }
+    }
+
+    /**
+     * Fully disconnects a provider. Removing the stored credentials alone is not enough for custom
+     * providers: their block in the global config (`providers.<id>` with the key inline) keeps them
+     * connected, so it is removed from the config document as well, then the server reloads it.
+     */
+    suspend fun removeProvider(providerId: String) = configMutex.withLock {
+        val (docPath, info) = configDocument()
+        val blocks = info.obj("providers")
+        if (blocks?.containsKey(providerId) == true) {
+            val rest = blocks.toMutableMap().apply { remove(providerId) }
+            val doc = info.toMutableMap()
+            if (rest.isEmpty()) doc.remove("providers") else doc["providers"] = JsonObject(rest)
+            callRaw("/api/experimental/fs/write", mapOf("path" to docPath), JsonObject(doc).toString().toByteArray(Charsets.UTF_8))
+            runCatching { call("POST", "/api/location/reload") }
+        }
+        runCatching { removeAuth(providerId) }
+        disposeAll()
     }
 
     suspend fun oauthAuthorize(providerId: String, method: Int, inputs: Map<String, String> = emptyMap()): JsonObject {
@@ -628,9 +692,12 @@ class OpenCodeApi(private val prefs: Prefs) {
         })
     }
 
+    /** The server's working directory, shown back to the user in the classic /root form. */
     suspend fun serverDirectory(): String? {
         val res = call("GET", "/api/location") as? JsonObject
-        return res?.str("directory")
+        return res?.str("directory")?.let { p ->
+            runCatching { Graph.paths.clientPath(p) }.getOrDefault(p)
+        }
     }
 
     suspend fun projects(): JsonArray {
@@ -649,6 +716,27 @@ class OpenCodeApi(private val prefs: Prefs) {
 internal fun configFilePath(entries: List<JsonObject>): String {
     entries.firstOrNull { it.str("type") == "document" }?.str("path")?.takeIf { it.isNotBlank() }?.let { return it }
     val dir = entries.firstOrNull { it.str("type") == "directory" }?.str("path")?.takeIf { it.isNotBlank() }
-        ?: "/root/.config/opencode"
+        ?: runCatching { com.celoext.Graph.paths.serverPath("/root/.config/opencode") }.getOrDefault("/root/.config/opencode")
     return java.io.File(dir, "opencode.json").path
 }
+
+/**
+ * Whether [e] is worth another try. Only reads are repeated: a prompt, a permission reply or a
+ * config patch must never run twice. An HTTP error is the server answering, so it is final, with
+ * the exception of the gateway codes a server returns while it is still starting. A refused or
+ * unresolvable connection is not retried either: waiting 250 ms does not bring it back, and three
+ * connect timeouts in a row would stall the screen for 15 s instead of 5.
+ */
+internal fun isRetryableCall(method: String, e: Throwable): Boolean {
+    if (method != "GET") return false
+    return when (e) {
+        is ApiException -> e.code == 502 || e.code == 503 || e.code == 504
+        is java.net.ConnectException, is java.net.UnknownHostException -> false
+        is IOException -> true
+        else -> false
+    }
+}
+
+/** Wait before retry [attempt] (1-based): 250 ms, then 500 ms. */
+internal fun retryDelay(attempt: Int): Long = 250L * attempt
+
