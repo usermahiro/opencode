@@ -54,6 +54,7 @@ class RuntimeController(
         val OPTIONAL_DEBS = setOf(
             "ripgrep", "pcre2", "bash", "curl", "ca-certificates", "git", "fd", "jq",
             "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
+            "openjdk-21", "apktool", "jadx",
         )
         val TERMUX_DEBS = listOf(
             Deb("bun", "pool/main/b/bun/bun_1.4.5_aarch64.deb", "ebc12e294c3ee6dde21f8a78c1dd42f3304a599b68ebd074333838cff2d0e880"),
@@ -75,6 +76,9 @@ class RuntimeController(
             Deb("openssh", "", "latest"),
             Deb("sqlite", "", "latest"),
             Deb("tree", "", "latest"),
+            Deb("openjdk-21", "", "latest"),
+            Deb("apktool", "", "latest"),
+            Deb("jadx", "", "latest"),
         )
     }
 
@@ -374,6 +378,9 @@ class RuntimeController(
         "openssh" -> File(usrRoot, "bin/ssh").isFile
         "sqlite" -> File(usrRoot, "bin/sqlite3").isFile
         "tree" -> File(usrRoot, "bin/tree").isFile
+        "openjdk-21" -> File(usrRoot, "lib/jvm/java-21-openjdk/bin/java").isFile || File(usrRoot, "bin/java").isFile
+        "apktool" -> File(usrRoot, "bin/apktool").isFile
+        "jadx" -> File(usrRoot, "bin/jadx").isFile
         else -> false
     }
 
