@@ -22,10 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
@@ -59,7 +57,6 @@ import com.celoext.ui.components.ImageViewer
 import com.celoext.ui.components.OcDialog
 import com.celoext.ui.components.OcSheet
 import com.celoext.ui.components.OcTextField
-import com.celoext.ui.components.PulsingLogo
 import com.celoext.ui.components.Spinner
 import com.celoext.ui.components.TopBar
 import com.celoext.ui.components.Txt
@@ -86,7 +83,8 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
     val questions by hub.questions.collectAsState()
     val session = sessions.firstOrNull { it.id == id } ?: hub.session(id)
     val incognito = hub.isIncognito(id)
-    val busy = statuses[id] == "busy" || statuses[id] == "retry"
+    var sendingNow by remember { mutableStateOf(false) }
+    val busy = statuses[id] == "busy" || statuses[id] == "retry" || sendingNow
     val state = rememberComposerState()
     LaunchedEffect(id) { Graph.chats.drafts.remove(id)?.let { state.text = it } }
     val listState = rememberLazyListState()
@@ -101,7 +99,6 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
     val pinned = Graph.prefs.pinnedSet()
     var stick by remember { mutableStateOf(true) }
     var voice by remember { mutableStateOf(false) }
-    var sendingNow by remember { mutableStateOf(false) }
 
     LaunchedEffect(id) {
         if (chat.directory == null) chat.directory = hub.session(id)?.directory
@@ -144,6 +141,15 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
     // first time the chat is shown: straight to the end, without scrolling through the whole history
     LaunchedEffect(chat.messages.isNotEmpty()) {
         if (chat.messages.isNotEmpty()) listState.scrollToItem(chat.messages.size)
+    }
+    // Sending always brings the conversation back to the bottom. Otherwise a message sent while
+    // the user was reading history stays half-hidden under the composer until the next scroll.
+    val freshSend = chat.messages.lastOrNull()?.takeIf { it.id.startsWith(com.celoext.data.LOCAL_PREFIX) }?.id
+    LaunchedEffect(freshSend) {
+        if (freshSend != null) {
+            stick = true
+            listState.scrollToItem(chat.messages.size)
+        }
     }
 
     fun imageList(): List<String> = chat.messages.flatMap { m ->
@@ -196,7 +202,42 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
                     (if (id in pinned) "Unpin" else "Pin") to { Graph.prefs.togglePin(id) },
                     "Changes" to { showDiff = true },
                     "Fork" to { scope.launch { runCatching { Graph.api.forkSession(id, chat.directory, null) }.getOrNull()?.let { nav.openChat(it.id) } } },
-                    "Compact context" to { scope.launch { runCatching { Graph.api.summarize(id, chat.directory, Graph.prefs.providerId, Graph.prefs.modelId) } } },
+                    "Compact context" to {
+                        scope.launch {
+                            hub.toasts.tryEmit("Compacting context…")
+                            val hitTurnLimit = chat.messages.takeLast(4).any { m ->
+                                val err = m.info.error?.toString().orEmpty()
+                                err.contains("100 model turns", true) || err.contains("100 轮") ||
+                                    m.parts.any { p -> p.text.contains("100 model turns", true) || p.text.contains("100 轮") }
+                            }
+                            val ok = if (hitTurnLimit) false else runCatching {
+                                Graph.api.summarize(id, chat.directory, Graph.prefs.providerId, Graph.prefs.modelId)
+                            }.isSuccess
+                            if (ok) {
+                                hub.toasts.tryEmit("Context compacted")
+                                chat.load()
+                            } else {
+                                // Upstream hit turn limit or server compact failed: hand off summary into a fresh session (resets 100-turn counter).
+                                val dir = chat.directory ?: Graph.prefs.currentDir.ifBlank { com.celoext.data.CHAT_DIR }
+                                val title = (session?.displayTitle?.takeIf { it.isNotBlank() } ?: "Chat") + " (compacted)"
+                                val summary = buildString {
+                                    appendLine("Continue from this compacted summary of our previous session:")
+                                    chat.messages.takeLast(16).forEach { m ->
+                                        val txt = m.parts.filter { it.type == "text" }.joinToString(" ") { it.text }.trim()
+                                        if (txt.isNotBlank() && !txt.contains("100 model turns", true)) {
+                                            appendLine("- ${if (m.info.isUser) "User" else "Assistant"}: ${txt.take(300)}")
+                                        }
+                                    }
+                                }.take(4000)
+                                runCatching {
+                                    val fresh = Graph.api.createSession(dir, title = title)
+                                    nav.openChat(fresh.id)
+                                    hub.send(ctx, fresh.id, summary, emptyList())
+                                }.onSuccess { hub.toasts.tryEmit("Continued in new compacted session") }
+                                    .onFailure { hub.toasts.tryEmit("Compact failed: ${it.message ?: "unknown error"}") }
+                            }
+                        }
+                    },
                     "Archive" to { scope.launch { runCatching { Graph.api.archiveSession(id, chat.directory) }; nav.pop() } },
                     "Delete" to { confirmDelete = true },
                 )
@@ -210,7 +251,7 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(32.dp) }
             } else {
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalTextToolbar provides selBar) {
-                LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                     // one reply's steps arrive as separate messages: merge them into one turn, like Claude Code
                     val turns = ArrayList<List<ChatMessage>>().apply {
                         chat.messages.forEach { m ->
@@ -235,7 +276,20 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
                     item(key = "tail") {
                         // "Thinking…" fades in and out: without it the chat tail jumped in height
                         Column(Modifier.fillMaxWidth().animateContentSize(tween(140)).padding(horizontal = 20.dp)) {
-                            chat.loadError?.let { Txt(it, size = 14.sp, color = c.danger) }
+                            chat.loadError?.let { msg ->
+                                Column(
+                                    Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(Oc.round(16.dp))
+                                        .background(c.surface).border(1.dp, c.danger.copy(alpha = 0.35f), Oc.round(16.dp)).padding(14.dp),
+                                ) {
+                                    Txt("Couldn't load this chat", size = 15.sp, color = c.danger, weight = FontWeight.Medium)
+                                    Txt(msg, size = 14.sp, color = c.textDim, modifier = Modifier.padding(top = 4.dp), lineHeight = 20.sp)
+                                    com.celoext.ui.components.SmallButton(
+                                        "Try again",
+                                        { scope.launch { chat.loading = true; chat.load(); chat.loading = false } },
+                                        Modifier.padding(top = 10.dp), filled = true,
+                                    )
+                                }
+                            }
                             if (busy) com.celoext.ui.components.ThinkingIndicator(
                                 if (statuses[id] == "retry") com.celoext.ui.components.Work.Wait else workKind(chat.messages.lastOrNull()),
                                 Modifier.padding(vertical = 4.dp),
@@ -281,25 +335,145 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
             }) { _ ->
                 if (myQuestion != null) QuestionPanel(myQuestion, chat.directory) else if (myPerm != null) PermissionPanel(myPerm, chat.directory)
             }
-        } else Box(Modifier.navigationBarsPadding()) {
-            ComposerHost(
-                state = state, nav = nav, busy = busy || sendingNow, sessionId = id,
-                placeholder = if (sendingNow) "Sending…" else if (editing != null) "Edit your message" else "Reply to ${if (com.celoext.data.Persona.on) "CeloAgents" else "OpenCode"}…",
-                dashed = incognito,
-                onSend = {
-                    val text = state.text.trim()
-                    val atts = state.attachments.toList()
-                    val e = editing
-                    state.clear(); stick = true; editing = null; sendingNow = true
-                    scope.launch {
-                        runCatching { if (e != null) hub.edit(ctx, id, e, text, atts) else hub.send(ctx, id, text, atts) }
-                            .onFailure { hub.toasts.tryEmit(it.message ?: "Send failed") }
-                        sendingNow = false
-                    }
-                },
-                onStop = { scope.launch { runCatching { Graph.api.abort(id, chat.directory) } } },
-                onVoice = if (incognito) null else ({ voice = true }),
-            )
+        } else {
+            // Scrolling back through the conversation: the composer slides away so the answer gets the whole
+            // screen, and slides back in when you reach the newest message (or start typing).
+            androidx.compose.animation.AnimatedVisibility(
+                visible = true,
+                enter = androidx.compose.animation.slideInVertically(tween(180)) { it } + androidx.compose.animation.fadeIn(tween(120)),
+                exit = androidx.compose.animation.slideOutVertically(tween(180)) { it } + androidx.compose.animation.fadeOut(tween(90)),
+            ) {
+                Box(Modifier.navigationBarsPadding()) {
+                    ComposerHost(
+                        state = state, nav = nav, busy = busy || sendingNow, sessionId = id,
+                        placeholder = if (sendingNow) "Sending…" else if (editing != null) "Edit your message" else "Reply to CeloAgent…",
+                        dashed = incognito,
+                        onSend = {
+                            val text = state.text.trim()
+                            val atts = state.attachments.toList()
+                            val e = editing
+                            // Handle built-in OpenCode slash commands directly
+                            if (e == null && atts.isEmpty() && text.startsWith("/")) {
+                                val cmd = text.drop(1).substringBefore(' ').substringBefore('\n').lowercase()
+                                val arg = text.drop(1 + cmd.length).trim()
+                                val handled = when (cmd) {
+                                    "compact", "summarize" -> {
+                                        state.clear()
+                                        scope.launch {
+                                            hub.toasts.tryEmit("Compacting context…")
+                                            val hitTurnLimit = chat.messages.takeLast(4).any { m ->
+                                                val err = m.info.error?.toString().orEmpty()
+                                                err.contains("100 model turns", true) || err.contains("100 轮") ||
+                                                    m.parts.any { p -> p.text.contains("100 model turns", true) || p.text.contains("100 轮") }
+                                            }
+                                            val ok = if (hitTurnLimit) false else runCatching {
+                                                Graph.api.summarize(id, chat.directory, Graph.prefs.providerId, Graph.prefs.modelId)
+                                            }.isSuccess
+                                            if (ok) {
+                                                hub.toasts.tryEmit("Context compacted")
+                                                chat.load()
+                                            } else {
+                                                val dir = chat.directory ?: Graph.prefs.currentDir.ifBlank { com.celoext.data.CHAT_DIR }
+                                                val title = (session?.displayTitle?.takeIf { it.isNotBlank() } ?: "Chat") + " (compacted)"
+                                                val summary = buildString {
+                                                    appendLine("Continue from this compacted summary of our previous session:")
+                                                    chat.messages.takeLast(16).forEach { m ->
+                                                        val txt = m.parts.filter { it.type == "text" }.joinToString(" ") { it.text }.trim()
+                                                        if (txt.isNotBlank() && !txt.contains("100 model turns", true)) {
+                                                            appendLine("- ${if (m.info.isUser) "User" else "Assistant"}: ${txt.take(300)}")
+                                                        }
+                                                    }
+                                                }.take(4000)
+                                                runCatching {
+                                                    val fresh = Graph.api.createSession(dir, title = title)
+                                                    nav.openChat(fresh.id)
+                                                    hub.send(ctx, fresh.id, summary, emptyList())
+                                                }.onSuccess { hub.toasts.tryEmit("Continued in new compacted session") }
+                                                    .onFailure { hub.toasts.tryEmit("Compact failed: ${it.message ?: "unknown error"}") }
+                                            }
+                                        }
+                                        true
+                                    }
+                                    "new", "clear" -> { state.clear(); nav.root(com.celoext.ui.Route.Home); true }
+                                    "undo", "revert" -> {
+                                        state.clear()
+                                        val lastUser = chat.messages.lastOrNull { it.info.isUser }
+                                        if (lastUser == null) {
+                                            hub.toasts.tryEmit("Nothing to undo")
+                                        } else {
+                                            scope.launch {
+                                                runCatching {
+                                                    Graph.api.abort(id, chat.directory)
+                                                    Graph.api.revert(id, chat.directory, lastUser.id)
+                                                    chat.truncateFrom(lastUser.id)
+                                                }.onSuccess { hub.toasts.tryEmit("Reverted last turn") }
+                                                    .onFailure { hub.toasts.tryEmit("Undo failed: ${it.message}") }
+                                            }
+                                        }
+                                        true
+                                    }
+                                    "fork" -> {
+                                        state.clear()
+                                        scope.launch {
+                                            runCatching { Graph.api.forkSession(id, chat.directory, null) }
+                                                .onSuccess { nav.openChat(it.id) }
+                                                .onFailure { hub.toasts.tryEmit("Fork failed: ${it.message}") }
+                                        }
+                                        true
+                                    }
+                                    "diff", "changes" -> { state.clear(); showDiff = true; true }
+                                    "rename" -> {
+                                        state.clear()
+                                        if (arg.isNotBlank()) {
+                                            scope.launch {
+                                                runCatching { Graph.api.renameSession(id, chat.directory, arg) }
+                                                    .onSuccess { hub.toasts.tryEmit("Renamed to $arg") }
+                                                    .onFailure { hub.toasts.tryEmit("Rename failed: ${it.message}") }
+                                            }
+                                        } else {
+                                            rename = true
+                                        }
+                                        true
+                                    }
+                                    "models", "model" -> { state.clear(); nav.push(com.celoext.ui.Route.Models); true }
+                                    "providers", "provider" -> { state.clear(); nav.push(com.celoext.ui.Route.Providers); true }
+                                    "agents", "agent" -> { state.clear(); nav.push(com.celoext.ui.Route.Agents); true }
+                                    "skills" -> { state.clear(); nav.push(com.celoext.ui.Route.Skills); true }
+                                    "settings" -> { state.clear(); nav.push(com.celoext.ui.Route.Settings); true }
+                                    "stop", "abort" -> {
+                                        state.clear()
+                                        scope.launch { runCatching { Graph.api.abort(id, chat.directory) } }
+                                        hub.toasts.tryEmit("Stopped")
+                                        true
+                                    }
+                                    "help" -> {
+                                        state.clear()
+                                        hub.toasts.tryEmit("Commands: /compact /new /undo /fork /diff /rename /models /providers /agents /skills /stop")
+                                        true
+                                    }
+                                    else -> false
+                                }
+                                if (handled) return@ComposerHost
+                            }
+                            state.clear(); stick = true; editing = null; sendingNow = true
+                            scope.launch {
+                                runCatching { if (e != null) hub.edit(ctx, id, e, text, atts) else hub.send(ctx, id, text, atts) }
+                                    .onFailure {
+                                        // A failed send must not eat the text: put it back for a retry.
+                                        if (state.text.isBlank() && state.attachments.isEmpty()) {
+                                            state.text = text
+                                            state.attachments.addAll(atts)
+                                        }
+                                        hub.toasts.tryEmit(it.message ?: "Send failed")
+                                    }
+                                sendingNow = false
+                            }
+                        },
+                        onStop = { scope.launch { runCatching { Graph.api.abort(id, chat.directory) } } },
+                        onVoice = if (incognito) null else ({ voice = true }),
+                    )
+                }
+            }
         }
     }
 

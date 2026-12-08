@@ -8,7 +8,6 @@ class ProotCommand(private val paths: RuntimePaths, private val prefs: Prefs) {
 
     private companion object {
         const val SHARED_STORAGE = "/storage/emulated/0"
-        const val TERMUX_HOME = "/data/user/0/com.termux/files/home"
     }
 
     fun env(): Map<String, String> = buildMap {
@@ -18,11 +17,10 @@ class ProotCommand(private val paths: RuntimePaths, private val prefs: Prefs) {
         if (prefs.noSeccomp) put("PROOT_NO_SECCOMP", "1")
     }
 
-    /** The process to start: proot directly, or through `su -c` in root mode. */
+    /** The process to start: proot directly (root mode removed). */
     fun processBuilder(guestArgv: List<String>, cwd: String = "/root", extraEnv: Map<String, String> = emptyMap()): ProcessBuilder {
         val argv = build(guestArgv, cwd, extraEnv)
-        val pb = if (prefs.rootMode) ProcessBuilder("su", "-c", Root.script(env(), argv))
-        else ProcessBuilder(argv).also { it.environment().putAll(env()) }
+        val pb = ProcessBuilder(argv).also { it.environment().putAll(env()) }
         return pb.redirectErrorStream(true)
     }
 
@@ -51,13 +49,17 @@ class ProotCommand(private val paths: RuntimePaths, private val prefs: Prefs) {
             "--bind=${paths.fake}/version:/proc/version",
             "--bind=${File(paths.rootfs, "tmp")}:/dev/shm",
         )
+        // The native server's home is the guest /root as well, so the shell tools (backup tar,
+        // git config, chmod) work on exactly the same files as the native OpenCode process.
+        if (paths.nativeHome.isDirectory) {
+            cmd += "--bind=${paths.nativeHome}:/root"
+        }
         // Internal storage: same path as on the host and as /sdcard (needs the storage permission).
         if (File(SHARED_STORAGE).exists()) {
             cmd += "--bind=$SHARED_STORAGE"
             cmd += "--bind=$SHARED_STORAGE:/sdcard"
         }
-        // Termux home: Android blocks other apps' data, so this only shows up when the path is reachable (e.g. root / permissive SELinux).
-        if (if (prefs.rootMode) Root.termuxHomeExists() else File(TERMUX_HOME).exists()) cmd += "--bind=$TERMUX_HOME"
+        // Root mode removed: no su, no Termux bind, no protected-path access.
         val guestEnv = linkedMapOf(
             "HOME" to "/root",
             "USER" to "root",

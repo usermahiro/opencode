@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,16 +44,15 @@ import com.celoext.BuildConfig
 import com.celoext.Graph
 import com.celoext.api.OcJson
 import com.celoext.api.str
+import com.celoext.data.CrashLog
 import com.celoext.runtime.RuntimeState
 import com.celoext.ui.Nav
-import com.celoext.ui.components.Chip
 import com.celoext.ui.components.IconBtn
 import com.celoext.ui.components.OcDialog
 import com.celoext.ui.components.OcSheet
 import com.celoext.ui.components.OcSwitch
 import com.celoext.ui.components.OcTextField
 import com.celoext.ui.components.Pill
-import com.celoext.ui.components.SectionLabel
 import com.celoext.ui.components.Segmented
 import com.celoext.ui.components.SettingsGroup
 import com.celoext.ui.components.SettingsRow
@@ -66,9 +64,7 @@ import com.celoext.ui.theme.Ic
 import com.celoext.ui.theme.Oc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -147,10 +143,13 @@ fun ServerScreen(nav: Nav) {
     val scope = rememberCoroutineScope()
     val rt by Graph.runtime.state.collectAsState()
     val log by Graph.runtime.log.collectAsState()
+    val appLog by CrashLog.lines.collectAsState()
     val prefs = Graph.prefs
     var showLog by remember { mutableStateOf(false) }
+    var showAppLog by remember { mutableStateOf(false) }
     var tools by remember { mutableStateOf<List<String>?>(null) }
     var reset by remember { mutableStateOf(false) }
+    var reinstall by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().screenBackdrop("MoreScreens2")) {
         TopBar("Local server", left = { IconBtn(Ic.Back, { nav.pop() }) })
@@ -167,24 +166,20 @@ fun ServerScreen(nav: Nav) {
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (rt is RuntimeState.Running || rt is RuntimeState.Starting) SmallButton("Stop", { Graph.runtime.stopServer() }, danger = true)
                     else SmallButton("Start", { Graph.runtime.startServer() }, filled = true)
-                    SmallButton("Restart", { Graph.runtime.stopServer(); scope.launch { kotlinx.coroutines.delay(1200); Graph.runtime.startServer() } })
+                    SmallButton("Restart", { Graph.runtime.restartServer() })
                     SmallButton("Log", { showLog = true })
                 }
             }
             Spacer(Modifier.height(16.dp))
             SettingsGroup {
                 SettingsRow("Start with the app", icon = Ic.Zap, trailing = { OcSwitch(prefs.autoStartServer) { prefs.autoStartServer = it } })
-                SettingsRow("Keep CPU awake while running", icon = Ic.Server, trailing = { OcSwitch(prefs.keepAwake) { prefs.keepAwake = it } })
-                SettingsRow("Run as root", subtitle = "Uses su (Magisk / KernelSU) so the environment can read the Termux home and other protected paths", icon = Ic.Shield, trailing = {
-                    OcSwitch(prefs.rootMode) { on ->
-                        scope.launch {
-                            val ok = Graph.runtime.setRootMode(on)
-                            if (!ok) Graph.chats.toasts.tryEmit("Root was not granted (no su, or you tapped Deny)")
-                            else { Graph.runtime.stopServer(); kotlinx.coroutines.delay(1500); Graph.runtime.startServer() }
-                        }
-                    }
-                })
-                SettingsRow("Compatibility mode", subtitle = "Try this if the server keeps crashing on your phone", icon = Ic.Shield, trailing = { OcSwitch(prefs.noSeccomp) { prefs.noSeccomp = it } })
+                SettingsRow(
+                    "Keep CPU awake while working",
+                    subtitle = "Held only while working, released a minute after the last task",
+                    icon = Ic.Server,
+                    trailing = { OcSwitch(prefs.keepAwake) { prefs.keepAwake = it } },
+                )
+                SettingsRow("Root access (su)", subtitle = "When a file is locked down, retry through KernelSU/Magisk so any folder works", icon = Ic.Shield, trailing = { OcSwitch(prefs.rootFallback) { prefs.rootFallback = it } })
                 // Android 12+ kills "extra" child processes of apps (phantom process killer), and proot has many
                 SettingsRow("Server keeps stopping?", subtitle = "Developer options → turn on “Disable child process restrictions”", icon = Ic.Info, onClick = {
                     runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -193,6 +188,7 @@ fun ServerScreen(nav: Nav) {
             }
             Spacer(Modifier.height(16.dp))
             SettingsGroup {
+                SettingsRow("9Router server", subtitle = "AI gateway + dashboard inside this environment", icon = Ic.Router, chevron = true, onClick = { nav.push(com.celoext.ui.Route.NineRouter) })
                 SettingsRow("Install dev tools", subtitle = "git, ripgrep, curl, python3, build-essential", icon = Ic.Terminal, onClick = {
                     val lines = mutableStateListOf<String>(); tools = lines
                     scope.launch {
@@ -200,6 +196,8 @@ fun ServerScreen(nav: Nav) {
                         lines.add(if (code == 0) "✓ Done" else "✗ Failed (exit $code)")
                     }
                 })
+                SettingsRow("Reinstall OpenCode", subtitle = "Downloads the bundled runtime again; chats and projects are kept", icon = Ic.Refresh, onClick = { reinstall = true })
+                SettingsRow("App log", subtitle = "Errors from the app itself, sent with a bug report", icon = Ic.Warning, onClick = { showAppLog = true })
                 SettingsRow("Don't kill the server in background", subtitle = "Exempt the app from battery optimization", icon = Ic.Zap, onClick = {
                     ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 })
@@ -215,10 +213,16 @@ fun ServerScreen(nav: Nav) {
     }
 
     if (showLog) LogSheet(log) { showLog = false }
+    if (showAppLog) LogSheet(appLog, "App log") { showAppLog = false }
     tools?.let { lines -> LogSheet(lines, "Installing tools") { tools = null } }
     if (reset) OcDialog("Reset environment?", { reset = false }, "Reset", {
-        reset = false; Graph.runtime.resetRuntime()
+        reset = false
+        if (!Graph.runtime.resetRuntime()) Graph.chats.toasts.tryEmit("An install is still running. Wait for it to finish, then reset.")
     }, danger = true) { Txt("The environment, OpenCode and all projects under /root will be deleted. Sessions history is lost too.", size = 16.sp, color = Oc.c.textDim) }
+    if (reinstall) OcDialog("Reinstall OpenCode?", { reinstall = false }, "Reinstall", {
+        reinstall = false
+        scope.launch { Graph.runtime.reinstallNative() }
+    }) { Txt("Downloads the bundled OpenCode and its packages again. The server stops while that happens. Chats and projects are kept.", size = 16.sp, color = Oc.c.textDim) }
 }
 
 @Composable
@@ -277,8 +281,12 @@ fun ProfileScreen(nav: Nav) {
     var saved by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) runCatching {
-            val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1024) sample *= 2
+            require(bounds.outWidth > 0)
+            val bmp = ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return@runCatching
             val side = minOf(bmp.width, bmp.height)
             val sq = android.graphics.Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
             val out = android.graphics.Bitmap.createScaledBitmap(sq, 512.coerceAtMost(side), 512.coerceAtMost(side), true)

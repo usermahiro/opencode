@@ -2,6 +2,7 @@ package com.celoext.api
 
 import com.celoext.Graph
 import com.celoext.data.Prefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -13,7 +14,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -37,6 +37,22 @@ class ApiException(val code: Int, message: String) : IOException(message)
 
 /** REST API client for OpenCode 2.2.5 with v1 compatibility translation layer. */
 class OpenCodeApi(private val prefs: Prefs) {
+    companion object {
+        /** The server rejects any `limit` above 200 ("Expected a value less than or equal to 200"), so never send more. */
+        const val MAX_LIMIT = 200
+        fun pageLimit(n: Int) = n.coerceIn(1, MAX_LIMIT)
+
+        /**
+         * SSE has no keepalive of its own and OkHttp's pingInterval only applies to WebSockets, so
+         * this is what notices a stream that died without closing. It must stay above the server's
+         * heartbeat interval, otherwise a healthy stream is torn down and reloaded again and again.
+         */
+        const val STREAM_READ_TIMEOUT = 30L
+
+        /** Attempts for a read: one try plus two retries, enough to ride out a Wi-Fi hiccup. */
+        const val CALL_ATTEMPTS = 3
+    }
+
     val baseUrl get() = Graph.devices.active()?.url ?: "http://127.0.0.1:${prefs.serverPort}"
     private val password get() = Graph.devices.active()?.password ?: prefs.serverPassword
     private val jsonType = "application/json".toMediaType()
@@ -47,8 +63,8 @@ class OpenCodeApi(private val prefs: Prefs) {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    /** SSE client: the server sends heartbeats, 30 s silence triggers reconnect. */
-    val streamHttp: OkHttpClient = http.newBuilder().readTimeout(30, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
+    /** SSE client: the server sends heartbeats, [STREAM_READ_TIMEOUT] seconds of silence triggers reconnect. */
+    val streamHttp: OkHttpClient = http.newBuilder().readTimeout(STREAM_READ_TIMEOUT, TimeUnit.SECONDS).build()
 
     private val permissionSessions = ConcurrentHashMap<String, String>()
     private val formCache = ConcurrentHashMap<String, JsonObject>()
@@ -79,11 +95,25 @@ class OpenCodeApi(private val prefs: Prefs) {
         val rb = body?.let { OcJson.encodeToString(JsonElement.serializer(), it).toRequestBody(jsonType) }
             ?: if (method == "GET" || method == "DELETE" && body == null) null else "{}".toRequestBody(jsonType)
         val req = request(path, query).method(method, rb).build()
-        return http.newCall(req).await().use { r ->
-            val text = withContext(Dispatchers.IO) { r.body.string() }
-            if (!r.isSuccessful) throw ApiException(r.code, errorText(text, r.code))
-            if (text.isBlank()) null else runCatching { OcJson.parseToJsonElement(text) }.getOrNull()
+        var attempt = 0
+        while (true) {
+            try {
+                return attemptJson(req)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // One dropped packet used to fail a whole screen load, and the list stayed empty
+                // until the user pulled to refresh. Reads are safe to repeat; writes are not.
+                if (!isRetryableCall(method, e) || ++attempt >= CALL_ATTEMPTS) throw e
+                delay(retryDelay(attempt))
+            }
         }
+    }
+
+    private suspend fun attemptJson(req: Request): JsonElement? = http.newCall(req).await().use { r ->
+        val text = withContext(Dispatchers.IO) { r.body.string() }
+        if (!r.isSuccessful) throw ApiException(r.code, errorText(text, r.code))
+        if (text.isBlank()) null else runCatching { OcJson.parseToJsonElement(text) }.getOrNull()
     }
 
     private suspend fun callRaw(
@@ -106,17 +136,30 @@ class OpenCodeApi(private val prefs: Prefs) {
         return msg ?: "HTTP $code" + body.take(200).let { if (it.isBlank()) "" else ": $it" }
     }
 
-    private fun dir(d: String?) = if (d.isNullOrBlank()) emptyMap() else mapOf("directory" to d)
-    private fun loc(d: String?) = if (d.isNullOrBlank()) emptyMap() else mapOf("location[directory]" to d)
+    // Directory arguments: the app stores the classic /root layout everywhere, the native server
+    // sees its real Android home, so translate on the way in and back on the way out. A remote
+    // device keeps its own layout untouched.
+    private fun dir(d: String?) = if (d.isNullOrBlank()) emptyMap()
+        else mapOf("directory" to if (Graph.devices.isRemote) d else Graph.paths.serverPath(d))
+    private fun loc(d: String?) = if (d.isNullOrBlank()) emptyMap()
+        else mapOf("location[directory]" to if (Graph.devices.isRemote) d else Graph.paths.serverPath(d))
 
     // ---------- server ----------
 
     private val healthHttp by lazy { http.newBuilder().callTimeout(2, TimeUnit.SECONDS).build() }
 
-    suspend fun healthVersionOrThrow(): String? = healthHttp.newCall(request("/api/info").build()).await().use { r ->
-        val text = withContext(Dispatchers.IO) { r.body.string() }
-        if (!r.isSuccessful) throw ApiException(r.code, "health ${r.code}")
-        (runCatching { OcJson.parseToJsonElement(text) as? JsonObject }.getOrNull())?.str("version")
+    suspend fun healthVersionOrThrow(): String? {
+        var last: Exception? = null
+        for (path in listOf("/api/info", "/api/health", "/global/health")) {
+            try {
+                return healthHttp.newCall(request(path).build()).await().use { r ->
+                    val text = withContext(Dispatchers.IO) { r.body.string() }
+                    if (!r.isSuccessful) throw ApiException(r.code, "health $path ${r.code}")
+                    (runCatching { OcJson.parseToJsonElement(text) as? JsonObject }.getOrNull())?.str("version") ?: "2.x"
+                }
+            } catch (e: Exception) { last = e }
+        }
+        throw last ?: ApiException(-1, "health failed")
     }
 
     suspend fun reachable(url: String, password: String): String? = try {
@@ -129,10 +172,6 @@ class OpenCodeApi(private val prefs: Prefs) {
             }
         }
     } catch (_: Exception) { "Not reachable — is it on, on the same network, and is `opencode serve` running?" }
-
-    suspend fun healthVersion(): String? = try {
-        (call("GET", "/api/info") as? JsonObject)?.str("version")
-    } catch (_: Exception) { null }
 
     suspend fun probe(url: String, password: String): String {
         val req = Request.Builder().url(url.trimEnd('/') + "/api/info").header("Authorization", Credentials.basic("opencode", password)).build()
@@ -148,8 +187,8 @@ class OpenCodeApi(private val prefs: Prefs) {
 
     // ---------- sessions ----------
 
-    suspend fun listSessions(directory: String? = null, limit: Int = 300, search: String? = null): List<Session> {
-        val q = dir(directory) + mapOf("limit" to limit.toString(), "search" to search)
+    suspend fun listSessions(directory: String? = null, limit: Int = MAX_LIMIT, search: String? = null): List<Session> {
+        val q = dir(directory) + mapOf("limit" to pageLimit(limit).toString(), "search" to search)
         val res = call("GET", "/api/session", q)
         val arr = (res as? JsonObject)?.arr("data") ?: res as? JsonArray ?: JsonArray(emptyList())
         return arr.mapNotNull { (it as? JsonObject)?.let(::parseSession) }
@@ -157,18 +196,15 @@ class OpenCodeApi(private val prefs: Prefs) {
 
     suspend fun createSession(directory: String, title: String? = null, permission: JsonArray? = null): Session {
         val body = buildJsonObject {
-            putJsonObject("location") { put("directory", directory) }
+            putJsonObject("location") { put("directory", if (Graph.devices.isRemote) directory else Graph.paths.serverPath(directory)) }
             title?.let { put("title", it) }
             permission?.let { put("permissions", it) }
         }
         val res = call("POST", "/api/session", body = body)!!
-        val data = (res as? JsonObject)?.obj("data") ?: res as JsonObject
-        return parseSession(data)
-    }
-
-    suspend fun getSession(id: String, directory: String?): Session {
-        val res = call("GET", "/api/session/$id", loc(directory))!!
-        val data = (res as? JsonObject)?.obj("data") ?: res as JsonObject
+        val root = res as JsonObject
+        // the session may sit under "data", "session" or at the top level, depending on the server version
+        val data = listOf(root.obj("data"), root.obj("session"), root).filterNotNull().firstOrNull { it.str("id")?.startsWith("ses") == true }
+            ?: throw ApiException(-1, "The server did not return a session id: ${root.toString().take(160)}")
         return parseSession(data)
     }
 
@@ -196,7 +232,49 @@ class OpenCodeApi(private val prefs: Prefs) {
     }
 
     suspend fun summarize(id: String, directory: String?, providerID: String, modelID: String) {
-        call("POST", "/api/session/$id/compact", loc(directory))
+        val body = buildJsonObject {
+            if (providerID.isNotBlank()) put("providerID", providerID)
+            if (modelID.isNotBlank()) put("modelID", modelID)
+        }
+        try {
+            call("POST", "/api/session/$id/compact", loc(directory), body)
+        } catch (e: ApiException) {
+            if (e.code == 404 || e.code == 405) {
+                call("POST", "/session/$id/summarize", dir(directory), body)
+            } else throw e
+        }
+    }
+
+    suspend fun runCommand(
+        id: String,
+        directory: String?,
+        command: String,
+        arguments: String,
+        providerID: String?,
+        modelID: String?,
+        agent: String?,
+    ): Boolean {
+        val body = buildJsonObject {
+            put("command", command)
+            put("arguments", arguments)
+            if (!providerID.isNullOrBlank() && !modelID.isNullOrBlank()) {
+                put("model", "$providerID/$modelID")
+            }
+            if (!agent.isNullOrBlank()) put("agent", agent)
+        }
+        return try {
+            call("POST", "/api/session/$id/command", loc(directory), body)
+            true
+        } catch (e: ApiException) {
+            if (e.code == 404 || e.code == 405) {
+                try {
+                    call("POST", "/session/$id/command", dir(directory), body)
+                    true
+                } catch (_: ApiException) {
+                    false
+                }
+            } else throw e
+        }
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -216,10 +294,6 @@ class OpenCodeApi(private val prefs: Prefs) {
         call("POST", "/api/session/$id/revert/commit", loc(directory))
     }
 
-    suspend fun unrevert(id: String, directory: String?) {
-        call("DELETE", "/api/session/$id/revert", loc(directory))
-    }
-
     suspend fun statuses(directory: String?): Map<String, JsonObject> {
         val res = call("GET", "/api/session/active", loc(directory)) as? JsonObject ?: return emptyMap()
         val data = res.obj("data") ?: res
@@ -228,23 +302,10 @@ class OpenCodeApi(private val prefs: Prefs) {
         }.toMap()
     }
 
-    suspend fun messages(id: String, directory: String?, limit: Int = 300): List<MessageWithParts> {
-        val res = call("GET", "/api/session/$id/message", loc(directory) + mapOf("limit" to limit.toString()))
+    suspend fun messages(id: String, directory: String?, limit: Int = MAX_LIMIT): List<MessageWithParts> {
+        val res = call("GET", "/api/session/$id/message", loc(directory) + mapOf("limit" to pageLimit(limit).toString()))
             ?: JsonArray(emptyList())
-        return parseMessages(res, defaultSessionID = id)
-    }
-
-    suspend fun todos(id: String, directory: String?): JsonArray {
-        val msgs = runCatching { messages(id, directory, limit = 100) }.getOrDefault(emptyList())
-        for (m in msgs.asReversed()) {
-            for (p in m.parts.asReversed()) {
-                if (p.raw.str("tool") == "todowrite") {
-                    val arr = p.raw.obj("state")?.obj("metadata")?.arr("todos")
-                    if (arr != null) return arr
-                }
-            }
-        }
-        return JsonArray(emptyList())
+        return inChatOrder(parseMessages(res, defaultSessionID = id))
     }
 
     suspend fun diff(id: String, directory: String?): JsonArray {
@@ -349,9 +410,17 @@ class OpenCodeApi(private val prefs: Prefs) {
     }
 
     suspend fun replyQuestion(requestId: String, directory: String?, answers: List<List<String>>, sessionId: String? = null) {
-        val form = formCache[requestId]
+        // The form usually arrives over SSE (question.asked) and is then never fetched, so the
+        // cache can be empty here. GET /api/form fills it; without the fields the answer would be
+        // an empty object, which the server accepts (204) and the agent sees as "no answer".
+        var form = formCache[requestId]
+        if (form == null) {
+            runCatching { questions(directory) }
+            form = formCache[requestId]
+        }
         val sid = sessionId ?: form?.str("sessionID") ?: return
         val fields = form?.arr("fields").orEmpty()
+        if (fields.isEmpty()) throw ApiException(404, "The question is no longer open")
         val answerMap = buildJsonObject {
             fields.forEachIndexed { idx, fEl ->
                 val f = fEl as? JsonObject ?: return@forEachIndexed
@@ -360,7 +429,8 @@ class OpenCodeApi(private val prefs: Prefs) {
                 val given = answers.getOrNull(idx).orEmpty()
                 when (type) {
                     "multiselect" -> putJsonArray(key) { given.forEach { add(JsonPrimitive(it)) } }
-                    "boolean" -> put(key, given.firstOrNull() == "true")
+                    // The panel collects free text for booleans too: accept the usual spellings.
+                    "boolean" -> put(key, given.firstOrNull()?.let { it.equals("true", true) || it.equals("yes", true) || it.equals("ya", true) || it == "1" } ?: false)
                     "number", "integer" -> put(key, given.firstOrNull()?.toDoubleOrNull() ?: 0)
                     else -> put(key, given.firstOrNull() ?: "")
                 }
@@ -369,6 +439,12 @@ class OpenCodeApi(private val prefs: Prefs) {
         call("POST", "/api/session/$sid/form/$requestId/reply", loc(directory), buildJsonObject {
             put("answer", answerMap)
         })
+    }
+
+    /** Remembers the raw form JSON behind a `question.asked` event, so replyQuestion can map the answers onto the field keys. */
+    fun cacheForm(form: JsonObject) {
+        val id = form.str("id") ?: return
+        if (id.startsWith("frm_")) formCache[id] = form
     }
 
     suspend fun rejectQuestion(requestId: String, directory: String?, sessionId: String? = null) {
@@ -427,7 +503,7 @@ class OpenCodeApi(private val prefs: Prefs) {
             val methods = iObj.arr("methods")?.mapNotNull { mEl ->
                 val mObj = mEl as? JsonObject ?: return@mapNotNull null
                 AuthMethod(
-                    type = mObj.str("type") ?: "api",
+                    type = mObj.str("type") ?: "key",
                     label = mObj.str("label") ?: mObj.str("type") ?: "API key",
                 )
             }.orEmpty()
@@ -451,6 +527,25 @@ class OpenCodeApi(private val prefs: Prefs) {
                 cObj.str("id")?.let { cid -> call("DELETE", "/api/credential/$cid") }
             }
         }
+    }
+
+    /**
+     * Fully disconnects a provider. Removing the stored credentials alone is not enough for custom
+     * providers: their block in the global config (`providers.<id>` with the key inline) keeps them
+     * connected, so it is removed from the config document as well, then the server reloads it.
+     */
+    suspend fun removeProvider(providerId: String) = configMutex.withLock {
+        val (docPath, info) = configDocument()
+        val blocks = info.obj("providers")
+        if (blocks?.containsKey(providerId) == true) {
+            val rest = blocks.toMutableMap().apply { remove(providerId) }
+            val doc = info.toMutableMap()
+            if (rest.isEmpty()) doc.remove("providers") else doc["providers"] = JsonObject(rest)
+            callRaw("/api/experimental/fs/write", mapOf("path" to docPath), JsonObject(doc).toString().toByteArray(Charsets.UTF_8))
+            runCatching { call("POST", "/api/location/reload") }
+        }
+        runCatching { removeAuth(providerId) }
+        disposeAll()
     }
 
     suspend fun oauthAuthorize(providerId: String, method: Int, inputs: Map<String, String> = emptyMap()): JsonObject {
@@ -500,11 +595,10 @@ class OpenCodeApi(private val prefs: Prefs) {
 
     private suspend fun configDocument(): Pair<String, JsonObject> {
         val res = call("GET", "/api/config") as? JsonArray ?: JsonArray(emptyList())
-        val doc = res.firstOrNull { (it as? JsonObject)?.str("type") == "document" } as? JsonObject
-            ?: res.firstOrNull() as? JsonObject
-        val path = doc?.str("path") ?: "/root/.config/opencode/opencode.json"
+        val entries = res.mapNotNull { it as? JsonObject }
+        val doc = entries.firstOrNull { it.str("type") == "document" }
         val info = doc?.obj("info") ?: JsonObject(emptyMap())
-        return path to info
+        return configFilePath(entries) to info
     }
 
     suspend fun config(): JsonObject {
@@ -586,6 +680,7 @@ class OpenCodeApi(private val prefs: Prefs) {
             NamedItem(
                 name = c.str("name") ?: "",
                 description = c.str("description"),
+                template = c.str("template"),
                 source = "command",
             )
         }
@@ -640,9 +735,12 @@ class OpenCodeApi(private val prefs: Prefs) {
         })
     }
 
+    /** The server's working directory, shown back to the user in the classic /root form. */
     suspend fun serverDirectory(): String? {
         val res = call("GET", "/api/location") as? JsonObject
-        return res?.str("directory")
+        return res?.str("directory")?.let { p ->
+            runCatching { Graph.paths.clientPath(p) }.getOrDefault(p)
+        }
     }
 
     suspend fun projects(): JsonArray {
@@ -650,12 +748,38 @@ class OpenCodeApi(private val prefs: Prefs) {
         return res as? JsonArray ?: (res as? JsonObject)?.arr("data") ?: JsonArray(emptyList())
     }
 
-    suspend fun findFiles(query: String, directory: String?): List<String> {
-        val q = loc(directory) + mapOf("query" to query, "limit" to "20")
-        val res = call("GET", "/api/fs/find", q)
-        val arr = (res as? JsonObject)?.arr("data") ?: res as? JsonArray ?: JsonArray(emptyList())
-        return arr.mapNotNull { (it as? JsonObject)?.str("path") }
-    }
-
     private fun JsonArray?.orEmpty() = this ?: JsonArray(emptyList())
 }
+
+/**
+ * The file a settings change has to write. `/api/config` lists the config sources; a fresh install
+ * has only the directory and no document yet. Writing to the directory itself fails with HTTP 500,
+ * so the document has to be created inside it.
+ */
+internal fun configFilePath(entries: List<JsonObject>): String {
+    entries.firstOrNull { it.str("type") == "document" }?.str("path")?.takeIf { it.isNotBlank() }?.let { return it }
+    val dir = entries.firstOrNull { it.str("type") == "directory" }?.str("path")?.takeIf { it.isNotBlank() }
+        ?: runCatching { com.celoext.Graph.paths.serverPath("/root/.config/opencode") }.getOrDefault("/root/.config/opencode")
+    return java.io.File(dir, "opencode.json").path
+}
+
+/**
+ * Whether [e] is worth another try. Only reads are repeated: a prompt, a permission reply or a
+ * config patch must never run twice. An HTTP error is the server answering, so it is final, with
+ * the exception of the gateway codes a server returns while it is still starting. A refused or
+ * unresolvable connection is not retried either: waiting 250 ms does not bring it back, and three
+ * connect timeouts in a row would stall the screen for 15 s instead of 5.
+ */
+internal fun isRetryableCall(method: String, e: Throwable): Boolean {
+    if (method != "GET") return false
+    return when (e) {
+        is ApiException -> e.code == 502 || e.code == 503 || e.code == 504
+        is java.net.ConnectException, is java.net.UnknownHostException -> false
+        is IOException -> true
+        else -> false
+    }
+}
+
+/** Wait before retry [attempt] (1-based): 250 ms, then 500 ms. */
+internal fun retryDelay(attempt: Int): Long = 250L * attempt
+

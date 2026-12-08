@@ -1,20 +1,14 @@
 package com.celoext.ui.screens
 
 import com.celoext.ui.theme.screenBackdrop
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -91,7 +85,7 @@ fun NewProjectDialog(onDone: () -> Unit) {
     OcDialog("New project", onDone, "Create", {
         if (!validName(name)) { error = "Use letters, digits, space, - _ ."; return@OcDialog }
         val dir = "$WORK_ROOT/${name.trim()}"
-        File(Graph.paths.rootfs, dir.trimStart('/')).mkdirs()
+        if (!Graph.devices.isRemote) Graph.paths.host(dir).mkdirs()
         Graph.prefs.currentDir = dir
         onDone()
     }) {

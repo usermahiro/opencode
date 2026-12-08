@@ -50,26 +50,25 @@ class OcColors(
     val scrim: Color,
 )
 
-// The palette is taken from screenshots of mobile Claude: warm near-black, graphite cards,
-// coral accent and blue indicators.
+// HyperOS 4.0 AMOLED palette: pure black background, #18181A rounded cards, vivid HyperOS blue accent.
 val DarkColors = OcColors(
     isDark = true,
-    bg = Color(0xFF141414), surface = Color(0xFF202020), surfaceHigh = Color(0xFF2B2B2A),
-    text = Color(0xFFF5F4EF), textDim = Color(0xFF9B9A94), border = Color(0xFF3C3B38),
-    accent = Color(0xFFD97757), link = Color(0xFF5EA0F2), toggleOn = Color(0xFF2B7BDC),
-    progressTrack = Color(0xFF0B2547), progressFill = Color(0xFF2F7DE1),
-    danger = Color(0xFFE5645C), ok = Color(0xFF5CB885), warn = Color(0xFFE0A030),
-    userBubble = Color(0xFF282827), codeBg = Color(0xFF1A1A19), scrim = Color(0x99000000),
+    bg = Color(0xFF000000), surface = Color(0xFF18181A), surfaceHigh = Color(0xFF232326),
+    text = Color(0xFFFFFFFF), textDim = Color(0xFF8E8E93), border = Color(0xFF262629),
+    accent = Color(0xFF247BFF), link = Color(0xFF3B8BFF), toggleOn = Color(0xFF247BFF),
+    progressTrack = Color(0xFF1C2A45), progressFill = Color(0xFF247BFF),
+    danger = Color(0xFFFF453A), ok = Color(0xFF19C358), warn = Color(0xFFF7B500),
+    userBubble = Color(0xFF1C2438), codeBg = Color(0xFF111113), scrim = Color(0xAA000000),
 )
 
 val LightColors = OcColors(
     isDark = false,
-    bg = Color(0xFFFAF9F5), surface = Color(0xFFF0EEE6), surfaceHigh = Color(0xFFE6E3D8),
-    text = Color(0xFF1F1E1D), textDim = Color(0xFF73726C), border = Color(0xFFD6D3C7),
-    accent = Color(0xFFC6613F), link = Color(0xFF1F6FD6), toggleOn = Color(0xFF2B7BDC),
-    progressTrack = Color(0xFFD6E4F7), progressFill = Color(0xFF2F7DE1),
-    danger = Color(0xFFC8433B), ok = Color(0xFF2E8B57), warn = Color(0xFFB87A10),
-    userBubble = Color(0xFFEAE7DC), codeBg = Color(0xFFEFEDE4), scrim = Color(0x66000000),
+    bg = Color(0xFFF2F2F7), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFE5E5EA),
+    text = Color(0xFF000000), textDim = Color(0xFF6C6C70), border = Color(0xFFE5E5EA),
+    accent = Color(0xFF007AFF), link = Color(0xFF007AFF), toggleOn = Color(0xFF007AFF),
+    progressTrack = Color(0xFFD6E6FF), progressFill = Color(0xFF007AFF),
+    danger = Color(0xFFFF3B30), ok = Color(0xFF34C759), warn = Color(0xFFFF9500),
+    userBubble = Color(0xFFE5F0FF), codeBg = Color(0xFFF2F2F7), scrim = Color(0x66000000),
 )
 
 // OpenCode desktop: tokens taken from the app's stylesheets (dark #151515, text #ededed, accent #9dbefe, Inter).
@@ -186,10 +185,30 @@ fun OcTheme(content: @Composable () -> Unit) {
     val scheme = when {
         dynamic && dark -> dynamicDarkColorScheme(ctx)
         dynamic -> dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+        dark -> darkColorScheme(
+            primary = DarkColors.accent,
+            background = DarkColors.bg,
+            surface = DarkColors.bg,
+            surfaceContainer = DarkColors.surface,
+            surfaceContainerHigh = DarkColors.surfaceHigh,
+            onSurface = DarkColors.text,
+            onSurfaceVariant = DarkColors.textDim,
+            outlineVariant = DarkColors.border,
+            error = DarkColors.danger,
+        )
+        else -> lightColorScheme(
+            primary = LightColors.accent,
+            background = LightColors.bg,
+            surface = LightColors.bg,
+            surfaceContainer = LightColors.surface,
+            surfaceContainerHigh = LightColors.surfaceHigh,
+            onSurface = LightColors.text,
+            onSurfaceVariant = LightColors.textDim,
+            outlineVariant = LightColors.border,
+            error = LightColors.danger,
+        )
     }
-    val colors = m3Colors(scheme, dark)
+    val colors = if (dynamic) m3Colors(scheme, dark) else if (dark) DarkColors else LightColors
     val scale = when (Graph.prefs.textSize) { "small" -> 0.84f; "large" -> 1.04f; else -> 0.94f }
     val ui = (Graph.prefs.uiScale.toFloatOrNull() ?: 100f) / 100f
     val d = LocalDensity.current

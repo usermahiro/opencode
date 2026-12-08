@@ -68,7 +68,6 @@ import java.io.File
  * audio plays right in the chat, video and images get a preview, the rest can be opened, saved or shared.
  */
 object OutFiles {
-    const val OUTBOX = "/root/outbox"
     private val linkRe = Regex("""\]\((/[^)\s]+)\)""")
     private val tickRe = Regex("""`(/[^`\s]+)`""")
     private val lineRe = Regex("""(?m)^\s*(?:📎\s*)?(/[^\s`*]+)\s*$""")
@@ -84,8 +83,13 @@ object OutFiles {
     /** Guest path → host file, only if it's a regular file inside the environment. */
     fun host(guest: String): File? {
         if (!guest.startsWith("/") || guest.contains("..")) return null
-        val f = Graph.paths.host(guest)
-        return f.takeIf { it.isFile && it.canonicalPath.startsWith(Graph.paths.rootfs.canonicalPath) }
+        // The native agent speaks real Android paths; the classic /root form is the app's own view.
+        val f = runCatching { Graph.paths.clientPath(guest.trimEnd('/')) }.getOrDefault(guest).let { Graph.paths.host(it) }
+        val canon = f.canonicalPath
+        // /root now lives in the native home; everything else stays in the rootfs.
+        fun within(root: File) = root.canonicalPath.let { canon == it || canon.startsWith(it + File.separator) }
+        val inside = within(Graph.paths.rootfs) || within(Graph.paths.nativeHome)
+        return f.takeIf { it.isFile && inside }
     }
 
     fun mime(f: File): String =

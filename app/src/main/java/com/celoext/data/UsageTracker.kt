@@ -12,7 +12,6 @@ import com.celoext.api.str
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -61,14 +60,19 @@ class UsageTracker(
     val refreshing = MutableStateFlow(false)
 
     fun start() {
-        load()
-        snapshot.value = compute()
-        Graph.scope.launch {
-            events.events.collect { e ->
-                if (e.type == "message.updated" && !Graph.devices.isRemote) e.props.obj("info")?.let { record(it); }
+        // usage.json holds up to 35 days of replies; parsing it on the way to the first frame
+        // delayed the UI for no reason. Load first, then subscribe, so a live record that arrives
+        // during the read cannot be overwritten by an older one from the file.
+        Graph.scope.launch(Dispatchers.IO) {
+            load()
+            snapshot.value = compute()
+            Graph.scope.launch {
+                events.events.collect { e ->
+                    if (e.type == "message.updated" && !Graph.devices.isRemote) e.props.obj("info")?.let { record(it); }
+                }
             }
+            Graph.scope.launch { events.generation.collect { if (it > 0 && !Graph.devices.isRemote) backfill() } }
         }
-        Graph.scope.launch { events.generation.collect { if (it > 0 && !Graph.devices.isRemote) backfill() } }
     }
 
     private fun record(info: JsonObject, publish: Boolean = true) {
@@ -94,10 +98,10 @@ class UsageTracker(
         refreshing.value = true
         try {
             val since = System.currentTimeMillis() - 31L * DAY
-            val list = api.listSessions(limit = 500).filter { it.time.updated >= since }
+            val list = api.listSessions(limit = com.celoext.api.OpenCodeApi.MAX_LIMIT).filter { it.time.updated >= since }
             for (s in list) {
                 if ((backfilled[s.id] ?: 0) >= s.time.updated) continue
-                val msgs = runCatching { api.messages(s.id, s.directory, 1000) }.getOrNull() ?: continue
+                val msgs = runCatching { api.messages(s.id, s.directory, com.celoext.api.OpenCodeApi.MAX_LIMIT) }.getOrNull() ?: continue
                 for (m in msgs) if (!m.info.isUser) {
                     record(
                         buildJsonObject {

@@ -23,9 +23,9 @@ android {
         // and with targetSdk >= 29 Android forbids exec from app_data_file (same as Termux).
         // The APK is distributed as a file, not through Play.
         targetSdk = 28
-        // CI passes -PappVersionCode / -PappVersionName (from the workflow run number); local builds use the defaults
-        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 5
-        versionName = (project.findProperty("appVersionName") as String?) ?: "0.0.1 beta-5"
+        // gradle.properties holds the version; CI overrides both with -P flags (run number).
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 100
+        versionName = (project.findProperty("appVersionName") as String?) ?: "test-v1"
         ndk { abiFilters += "arm64-v8a" }
         // Repo whose GitHub releases the in-app updater checks. Set `updateRepo=owner/name` in gradle.properties.
         val updateRepo = (project.findProperty("updateRepo") as String?) ?: "usermahiro/opencodee"
@@ -82,7 +82,6 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
-    implementation(libs.compose.ui.tooling.preview)
     implementation(libs.androidx.activity.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
@@ -91,6 +90,7 @@ dependencies {
     implementation(libs.coil.network)
     implementation(libs.gms.code.scanner)
     implementation(libs.androidx.fragment)
+    implementation(libs.xz.java)
 
     testImplementation(libs.junit)
 }

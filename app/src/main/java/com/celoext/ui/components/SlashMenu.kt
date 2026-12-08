@@ -48,8 +48,12 @@ fun SlashMenu(state: ComposerState, nav: Nav) {
     val token = state.slashToken
     val open = token != null
     val q = token?.second.orEmpty().lowercase()
-    val items = if (open) all.filter { it.name.lowercase().contains(q) }
-        .sortedWith(compareBy({ !it.name.lowercase().startsWith(q) }, { it.source != "skill" }, { it.name })) else emptyList()
+    val items = if (open) all.filter { it.name.lowercase().contains(q) || it.description.orEmpty().lowercase().contains(q) }
+        .sortedWith(compareBy(
+            { !it.name.lowercase().startsWith(q) },
+            { when (it.source) { "builtin" -> 0; "command" -> 1; "skill" -> 2; else -> 3 } },
+            { it.name },
+        )) else emptyList()
     val look = Oc.look.id
     val lined = look == "hairline" || look == "terminal"
     val shape = when (look) { "terminal" -> RectangleShape; "hairline" -> RoundedCornerShape(2.dp); "kimi", "cloud" -> RoundedCornerShape(26.dp); else -> Oc.round(22.dp) }
@@ -60,14 +64,23 @@ fun SlashMenu(state: ComposerState, nav: Nav) {
                 .background(if (lined) c.bg else c.surface).border(1.dp, c.border, shape)
                 .heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
         ) {
-            if (items.isEmpty()) Txt(if (all.isEmpty()) "Loading skills…" else "No skill named /$q", Modifier.padding(horizontal = 18.dp, vertical = 12.dp), size = 15.sp, color = c.textDim, family = mono)
+            if (items.isEmpty()) Txt(if (all.isEmpty()) "Loading commands…" else "No command named /$q", Modifier.padding(horizontal = 18.dp, vertical = 12.dp), size = 15.sp, color = c.textDim, family = mono)
             items.forEach { it ->
                 Row(
                     Modifier.fillMaxWidth().tap { state.pickSlash(it.name) }.padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(30.dp).clip(if (lined) shape else RoundedCornerShape(10.dp)).background(c.accent.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                        Ico(if (it.source == "skill") Ic.Scroll else if (it.source == "mcp") Ic.Puzzle else Ic.Terminal, tint = c.accent, size = 16.dp)
+                    Box(Modifier.size(30.dp).clip(if (lined) shape else RoundedCornerShape(10.dp)).background(c.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                        Ico(
+                            when (it.source) {
+                                "skill" -> Ic.Scroll
+                                "mcp" -> Ic.Puzzle
+                                "builtin" -> Ic.Sparkle
+                                else -> Ic.Terminal
+                            },
+                            tint = c.accent,
+                            size = 16.dp,
+                        )
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {

@@ -1,8 +1,5 @@
 package com.celoext.ui.screens
 
-import com.celoext.ui.theme.screenBackdrop
-import com.celoext.ui.theme.kimiLike
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,15 +23,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.celoext.Graph
-import com.celoext.ui.components.tap
 import com.celoext.api.Session
 import com.celoext.ui.Nav
 import com.celoext.ui.Route
@@ -43,9 +45,10 @@ import com.celoext.ui.components.Ico
 import com.celoext.ui.components.IconBtn
 import com.celoext.ui.components.Pill
 import com.celoext.ui.components.Txt
+import com.celoext.ui.components.tap
 import com.celoext.ui.theme.Ic
 import com.celoext.ui.theme.Oc
-import coil3.compose.AsyncImage
+import com.celoext.ui.theme.screenBackdrop
 import java.io.File
 
 @Composable
@@ -55,64 +58,85 @@ fun DrawerContent(nav: Nav, close: () -> Unit) {
     val statuses by Graph.chats.statuses.collectAsState()
     val pinnedIds = Graph.prefs.pinnedSet()
     val pinned = sessions.filter { it.id in pinnedIds }
-    val recent = sessions.filter { it.id !in pinnedIds }.take(12)
+    val recent = sessions.filter { it.id !in pinnedIds }.take(15)
     fun go(r: Route) { close(); nav.root(r) }
 
     Box(Modifier.fillMaxSize().screenBackdrop("DrawerContent1")) {
-        LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 140.dp)) {
-            item { DrawerHeader { go(it) } }
+        LazyColumn(
+            Modifier.fillMaxSize().statusBarsPadding(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 120.dp),
+        ) {
             item {
-                val navs = if (Oc.look.id.kimiLike)
-                    // Kimi: sections with labels like in their menu, plus memory
-                    listOf(Triple("Scheduled tasks", Ic.Clock2, Route.Scheduled), Triple("Remote devices", Ic.Laptop, Route.Code), Triple("Projects", Ic.Folder, Route.Projects), Triple("Artifacts", Ic.Puzzle, Route.Artifacts), Triple("Memory", Ic.Sparkle, Route.Memory)) +
-                        // CeloAgents has its own room: chat and play while the agent works
-                        (if (Oc.look.id == "cloud") listOf(Triple("CeloAgents", Ic.Cloud, Route.Mascot)) else emptyList())
-                else listOf(Triple("Projects", Ic.Folder, Route.Projects), Triple("Code", Ic.Code, Route.Code), Triple("Artifacts", Ic.Puzzle, Route.Artifacts), Triple("Scheduled", Ic.Clock2, Route.Scheduled))
-                if (Oc.look.id == "cards") {
-                    // Cards: sections as 2×2 tiles
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        navs.chunked(2).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { (l, ic, r) ->
-                                    Column(Modifier.weight(1f).clip(Oc.round(16.dp)).background(c.surface).border(1.dp, c.border, Oc.round(16.dp)).tap(scale = 0.97f) { go(r) }.padding(14.dp)) {
-                                        Ico(ic, tint = c.accent, size = 20.dp); Spacer(Modifier.height(10.dp)); Txt(l, size = 15.sp)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Heading("CeloAgent", size = 26.sp)
+                        Txt(
+                            Graph.catalog.selectedLabel().ifBlank { "No model selected" },
+                            size = 13.sp,
+                            color = c.textDim,
+                            maxLines = 1,
+                        )
+                    }
+                    IconBtn(Ic.Search, { SearchHandoff.pending = true; go(Route.Recents) })
+                }
+            }
+            item {
+                val navs = listOf(
+                    Triple("Projects", Ic.Folder to Color(0xFF247BFF), Route.Projects),
+                    Triple("Providers", Ic.Key to Color(0xFFF7B500), Route.Providers),
+                    Triple("9Router", Ic.Router to Color(0xFF19C358), Route.NineRouter),
+                    Triple("Settings", Ic.Sliders to Color(0xFF7B61FF), Route.Settings),
+                )
+                Column(
+                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    navs.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { (label, iconPair, route) ->
+                                Row(
+                                    Modifier.weight(1f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(c.surface)
+                                        .tap(scale = 0.97f) { go(route) }
+                                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(iconPair.second),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Ico(iconPair.first, tint = Color.White, size = 18.dp)
                                     }
+                                    Spacer(Modifier.width(10.dp))
+                                    Txt(label, size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
                                 }
                             }
                         }
                     }
-                } else Column(Modifier.padding(top = 8.dp)) { navs.forEach { (l, ic, r) -> NavItem(l, ic) { go(r) } } }
-                if (Oc.look.id != "cards") Box(Modifier.padding(horizontal = 20.dp, vertical = 14.dp).fillMaxWidth().height(1.dp).background(c.border))
+                }
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp).fillMaxWidth().height(1.dp).background(c.border))
             }
             if (pinned.isNotEmpty()) {
-                item { Txt("Pinned", Modifier.padding(start = 24.dp, top = 6.dp, bottom = 6.dp), size = 16.sp, color = c.textDim) }
+                item { Txt("PINNED", Modifier.padding(start = 22.dp, top = 4.dp, bottom = 6.dp), size = 11.sp, color = c.textDim, weight = FontWeight.SemiBold) }
                 items(pinned, key = { "p" + it.id }) { SessionRow(it, statuses[it.id], nav, close) }
             }
-            item { Txt(if (Oc.look.id.kimiLike) "Chat history" else "Recents", Modifier.padding(start = 24.dp, top = 14.dp, bottom = 6.dp), size = 16.sp, color = c.textDim) }
+            item { Txt("RECENTS", Modifier.padding(start = 22.dp, top = 12.dp, bottom = 6.dp), size = 11.sp, color = c.textDim, weight = FontWeight.SemiBold) }
             items(recent, key = { "r" + it.id }) { SessionRow(it, statuses[it.id], nav, close) }
-            if (recent.isEmpty() && pinned.isEmpty()) item { Txt("No sessions yet", Modifier.padding(start = 24.dp, top = 8.dp), size = 16.sp, color = c.textDim) }
+            if (recent.isEmpty() && pinned.isEmpty()) {
+                item { Txt("No sessions yet", Modifier.padding(start = 22.dp, top = 8.dp), size = 15.sp, color = c.textDim) }
+            }
         }
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
-                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.bg.copy(alpha = 0f), c.bg, c.bg)))
-                .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 16.dp),
+                .background(Brush.verticalGradient(listOf(c.bg.copy(alpha = 0f), c.bg, c.bg)))
+                .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (Oc.look.id.kimiLike) {
-                // Kimi: history search at the bottom and a round settings button
-                Row(
-                    Modifier.weight(1f).height(52.dp).clip(CircleShape).background(c.surfaceHigh.copy(alpha = 0.7f)).border(1.dp, c.border, CircleShape)
-                        .tap(scale = 0.98f) { SearchHandoff.pending = true; go(Route.Recents) }.padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) { Ico(Ic.Search, tint = c.textDim, size = 22.dp); Spacer(Modifier.width(12.dp)); Txt("Search", size = 17.sp, color = c.textDim) }
-                Spacer(Modifier.width(10.dp))
-                if (Oc.look.id == "cloud") com.celoext.ui.components.KimiCircleBtn(Ic.Edit, { go(Route.Home) }, size = 52.dp)
-                else com.celoext.ui.components.KimiCircleBtn(Ic.Sliders, { go(Route.Settings) }, size = 52.dp)
-            } else {
-            Avatar(52.dp) { go(Route.Settings) }
-            Spacer(Modifier.weight(1f))
-            Pill("New chat", { go(Route.Home) }, icon = Ic.Plus)
-            }
+            Pill("New chat", { go(Route.Home) }, icon = Ic.Plus, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -123,136 +147,48 @@ fun Avatar(size: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     val path = Graph.prefs.avatarPath
     Box(Modifier.size(size).clip(CircleShape).background(c.surfaceHigh).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         if (path.isNotBlank() && File(path).exists()) AsyncImage(File(path), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Txt(Graph.prefs.userName.take(1).uppercase().ifBlank { "?" }, size = (size.value * 0.42f).sp, color = c.text)
-    }
-}
-
-/** Drawer header: each look has its own. */
-@Composable
-private fun DrawerHeader(go: (Route) -> Unit) {
-    val c = Oc.c
-    when (Oc.look.id) {
-        // Telegram: a colored panel with avatar and name
-        "messenger" -> Column(Modifier.fillMaxWidth().background(c.surface).padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 14.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Avatar(64.dp) { go(Route.Settings) }
-                Spacer(Modifier.weight(1f))
-                IconBtn(Ic.Search, { go(Route.Recents) })
-            }
-            Spacer(Modifier.height(14.dp))
-            Txt(Graph.prefs.userName.ifBlank { "OpenCode" }, size = 17.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            Txt("OpenCode on this phone", size = 14.sp, color = c.textDim)
-        }
-        // Hairline: mono label, wide heading and a line
-        "hairline" -> Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Txt("TEXFI / OPENCODE", Modifier.weight(1f), size = 11.sp, color = c.textDim, family = Oc.label)
-                IconBtn(Ic.Search, { go(Route.Recents) }, iconSize = 20.dp)
-            }
-            Heading("Open", size = 30.sp)
-            Box(Modifier.padding(top = 2.dp)) { Heading("Code.", size = 30.sp, color = c.accent) }
-        }
-        // ChatGPT: a search bar at the top
-        "chatgpt" -> Row(
-            Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp).fillMaxWidth().height(44.dp).clip(CircleShape).background(c.surfaceHigh)
-                .tap(scale = 0.99f) { go(Route.Recents) }.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) { Ico(Ic.Search, tint = c.textDim, size = 20.dp); Spacer(Modifier.width(10.dp)); Txt("Search", size = 16.sp, color = c.textDim) }
-        // Kimi: a plain heading without the mascot (the mascot is only on the empty screen and while thinking)
-        // Kimi: avatar, name and a round new chat button
-        "kimi", "cloud" -> Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(44.dp) { go(Route.Settings) }
-            Spacer(Modifier.width(14.dp))
-            Txt(Graph.prefs.userName.ifBlank { "OpenCode" }, Modifier.weight(1f), size = 19.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
-            // CeloAgents: settings at the top, new chat at the bottom by the search
-            if (Oc.look.id == "cloud") com.celoext.ui.components.KimiCircleBtn(Ic.Sliders, { go(Route.Settings) }, size = 48.dp)
-            else com.celoext.ui.components.KimiCircleBtn(Ic.Edit, { go(Route.Home) }, size = 48.dp)
-        }
-        // Notebook: heading and date in italics
-        "notebook" -> Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Heading("Notebook", Modifier.weight(1f), size = 30.sp)
-                IconBtn(Ic.Search, { go(Route.Recents) })
-            }
-            androidx.compose.material3.Text(
-                java.text.SimpleDateFormat("EEEE, d MMMM", java.util.Locale.ENGLISH).format(java.util.Date()),
-                fontFamily = Oc.reply, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontSize = 15.sp, color = c.textDim,
-            )
-        }
-        else -> Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Heading("OpenCode", Modifier.weight(1f), size = 30.sp)
-            IconBtn(Ic.Search, { go(Route.Recents) })
-        }
-    }
-}
-
-@Composable
-private fun NavItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    val c = Oc.c
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = if (Oc.look.id == "messenger") 13.dp else 15.dp), verticalAlignment = Alignment.CenterVertically) {
-        when (Oc.look.id) {
-            "hairline" -> { Ico(icon, tint = c.textDim, size = 18.dp); Spacer(Modifier.width(18.dp)); Txt(label.uppercase(), Modifier.weight(1f), size = 13.sp, family = Oc.label); Txt("→", size = 13.sp, color = c.textDim, family = Oc.label) }
-            "messenger" -> { Ico(icon, tint = c.textDim, size = 24.dp); Spacer(Modifier.width(28.dp)); Txt(label, size = 16.sp) }
-            "notebook" -> { Ico(icon, tint = c.accent, size = 22.dp); Spacer(Modifier.width(18.dp)); Txt(label, size = 18.sp, family = Oc.reply) }
-            "kimi", "cloud" -> { Ico(icon, tint = c.text, size = 23.dp); Spacer(Modifier.width(20.dp)); Txt(label, size = 18.sp) }
-            else -> { Ico(icon, tint = c.textDim, size = 26.dp); Spacer(Modifier.width(20.dp)); Txt(label, size = 18.sp, color = c.textDim) }
-        }
+        else Txt(Graph.prefs.userName.take(1).uppercase().ifBlank { "O" }, size = (size.value * 0.42f).sp, color = c.text)
     }
 }
 
 @Composable
 private fun SessionRow(s: Session, status: String?, nav: Nav, close: () -> Unit) {
-    var actions by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var actions by remember { mutableStateOf(false) }
     if (actions) SessionActionsSheet(s) { actions = false }
     val c = Oc.c
     val current = (nav.current as? Route.Chat)?.id == s.id
-    val needs = Graph.chats.questions.collectAsState().value.any { it.sessionID == s.id } || Graph.chats.permissions.collectAsState().value.any { it.sessionID == s.id }
+    val needs = Graph.chats.questions.collectAsState().value.any { it.sessionID == s.id } ||
+        Graph.chats.permissions.collectAsState().value.any { it.sessionID == s.id }
     Row(
-        Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(Oc.round(18.dp)).background(if (current) c.surfaceHigh else androidx.compose.ui.graphics.Color.Transparent)
-            .tap(scale = 1f, onLongClick = { actions = true }) { close(); nav.openChat(s.id) }.padding(horizontal = 14.dp, vertical = 14.dp),
+        Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (current) c.surfaceHigh else Color.Transparent)
+            .tap(scale = 1f, onLongClick = { actions = true }) { close(); nav.openChat(s.id) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (Oc.look.id == "messenger") {
-            // like a chat list: a circle with the first letter
-            val hue = listOf(0xFFE17076, 0xFFFAA774, 0xFF7BC862, 0xFF6EC9CB, 0xFF65AADD, 0xFFA695E7, 0xFFEE7AAE)[(s.id.hashCode() and 0x7fffffff) % 7]
-            Box(Modifier.size(44.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(hue)), contentAlignment = Alignment.Center) {
-                Txt(s.displayTitle.take(1).uppercase(), size = 18.sp, color = androidx.compose.ui.graphics.Color.White, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            }
-            Spacer(Modifier.width(14.dp))
-        } else if (Oc.look.id == "cloud") {
-            // CeloAgents: icon by chat type
-            Ico(
-                when (com.celoext.data.ChatKind.of(s)) {
-                    com.celoext.data.ChatKind.Code -> Ic.Code
-                    com.celoext.data.ChatKind.Task -> Ic.ListCheck
-                    com.celoext.data.ChatKind.Research -> Ic.Globe
-                    com.celoext.data.ChatKind.Writing -> Ic.Edit
-                    com.celoext.data.ChatKind.Talk -> Ic.Chat
-                },
-                tint = c.textDim, size = 20.dp,
-            )
-            Spacer(Modifier.width(16.dp))
-        } else if (!Oc.look.id.kimiLike) {
-            Ico(if (s.directory == com.celoext.data.CHAT_DIR) Ic.Chat else if (s.directory.isBlank()) Ic.Terminal else Ic.Code, tint = c.textDim, size = if (Oc.look.id == "hairline") 18.dp else 22.dp)
-            Spacer(Modifier.width(18.dp))
-        }
-        Txt(s.displayTitle, Modifier.weight(1f), size = if (Oc.look.id == "hairline") 15.sp else if (Oc.look.id == "messenger") 16.sp else 18.sp, maxLines = 1, family = if (Oc.look.id == "notebook") Oc.reply else null)
-        // how many helpers worked in this chat
-        val all = Graph.chats.allSessions.collectAsState().value
-        val helpers = androidx.compose.runtime.remember(all, s.id) { all.values.count { it.parentID == s.id } }
-        if (helpers > 0) {
-            Spacer(Modifier.width(10.dp))
-            Row(Modifier.clip(CircleShape).background(c.surfaceHigh).padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Ico(Ic.Users, tint = c.textDim, size = 13.dp); Spacer(Modifier.width(4.dp))
-                Txt("$helpers", size = 12.sp, color = c.textDim)
-            }
-        }
+        Ico(
+            if (s.directory == com.celoext.data.CHAT_DIR) Ic.Chat else Ic.Code,
+            tint = if (current) c.accent else c.textDim,
+            size = 18.dp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Txt(
+            s.displayTitle,
+            Modifier.weight(1f),
+            size = 15.sp,
+            weight = if (current) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+        )
         if (needs || status != null) {
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(11.dp).clip(CircleShape).background(if (needs) c.link else c.textDim))
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.size(9.dp).clip(CircleShape).background(if (needs) c.warn else c.accent))
         }
     }
 }
 
-/** Search opened from the drawer: in Recents the search bar "flies" up from where it was. */
-object SearchHandoff { @Volatile var pending = false }
+/** One-shot flag so tapping Search in the drawer opens the search box on RecentsScreen. */
+object SearchHandoff {
+    var pending = false
+}

@@ -164,7 +164,7 @@ data class AllProvider(val id: String, val name: String = "", val env: List<Stri
 data class AllProvidersResponse(val all: List<AllProvider> = emptyList(), val connected: List<String> = emptyList())
 
 @Serializable
-data class AuthMethod(val type: String = "api", val label: String = "")
+data class AuthMethod(val type: String = "key", val label: String = "")
 
 @Serializable
 data class AgentInfo(
@@ -210,11 +210,12 @@ fun JsonObject.long(k: String): Long? = (this[k] as? JsonPrimitive)?.longOrNull
 fun JsonObject.dbl(k: String): Double? = (this[k] as? JsonPrimitive)?.doubleOrNull
 fun JsonObject.bool(k: String): Boolean? = (this[k] as? JsonPrimitive)?.booleanOrNull
 
-fun JsonElement.asObjOrNull(): JsonObject? = this as? JsonObject
-
 fun parseSession(o: JsonObject): Session {
     val loc = o.obj("location")
-    val dir = loc?.str("directory") ?: o.str("directory") ?: ""
+    // The server reports its real Android home; the app speaks /root everywhere.
+    val dir = (loc?.str("directory") ?: o.str("directory") ?: "").let { p ->
+        runCatching { com.celoext.Graph.paths.clientPath(p) }.getOrDefault(p)
+    }
     val timeObj = o.obj("time")
     val time = if (timeObj != null) {
         TimeInfo(
@@ -263,6 +264,24 @@ fun parseSession(o: JsonObject): Session {
         model = modelRef,
         summary = o.obj("summary"),
     )
+}
+
+/**
+ * Prices used to be a flat object. OpenCode 2.2.5 sends an array of tiers with the cache prices
+ * nested under "cache". The cost hint under the composer expects the flat shape.
+ */
+private fun normalizeCost(el: JsonElement?): JsonObject? {
+    val base = when (el) {
+        is JsonArray -> el.firstOrNull() as? JsonObject
+        is JsonObject -> el
+        else -> null
+    } ?: return null
+    val out = base.toMutableMap()
+    base.obj("cache")?.let { cache ->
+        if ("cache_read" !in out) cache.dbl("read")?.let { out["cache_read"] = JsonPrimitive(it) }
+        if ("cache_write" !in out) cache.dbl("write")?.let { out["cache_write"] = JsonPrimitive(it) }
+    }
+    return JsonObject(out)
 }
 
 fun parseModelInfo(o: JsonObject): ModelInfo {
@@ -330,7 +349,7 @@ fun parseModelInfo(o: JsonObject): ModelInfo {
         status = status,
         capabilities = caps,
         limit = limit,
-        cost = o.obj("cost"),
+        cost = normalizeCost(o["cost"]),
         variants = variantsObj,
         release_date = releaseDate,
     )
@@ -397,6 +416,14 @@ fun parseQuestion(o: JsonObject): QuestionReq {
     }.orEmpty()
     return QuestionReq(id = id, sessionID = sessionID, questions = questions)
 }
+
+/**
+ * The message endpoint returns the latest page newest first. Every caller in the app expects
+ * oldest first: the chat draws top to bottom, and interrupted-task detection reads the last
+ * item as the newest one.
+ */
+internal fun inChatOrder(list: List<MessageWithParts>): List<MessageWithParts> =
+    list.sortedWith(compareBy({ it.info.time.created }, { it.info.id }))
 
 fun parseMessages(el: JsonElement, defaultSessionID: String = ""): List<MessageWithParts> {
     val arr = when (el) {

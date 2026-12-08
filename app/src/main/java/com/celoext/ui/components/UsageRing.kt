@@ -238,28 +238,6 @@ private fun UsagePanel(chat: Chat?, nav: Nav, onDismiss: () -> Unit) {
                     .padding(if (look == "cards") 0.dp else 18.dp),
                 verticalArrangement = Arrangement.spacedBy(if (look == "cards") 8.dp else 0.dp),
             ) {
-                Section(look) {
-                    // header
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        when (look) {
-                            "terminal" -> Txt("$ usage --limits", Modifier.weight(1f), size = 13.sp, family = Oc.mono, color = c.textDim)
-                            "kimi", "cloud" -> Txt("Usage", Modifier.weight(1f), size = 20.sp, weight = FontWeight.SemiBold)
-                            "notebook" -> androidx.compose.material3.Text("Usage so far", Modifier.weight(1f), fontSize = 20.sp, fontFamily = Oc.reply, fontStyle = FontStyle.Italic, color = c.text)
-                            "claude" -> Heading("Usage", Modifier.weight(1f), size = 20.sp)
-                            else -> Label("Plan usage limits · $plan", Modifier.weight(1f), size = 14.sp, color = c.textDim)
-                        }
-                        Label(if (look == "terminal") "all →" else "See all →", Modifier.clip(CircleShape).tap { onDismiss(); nav.push(Route.Usage) }.padding(6.dp), size = 14.sp)
-                    }
-                    if (look.kimiLike || look == "claude" || look == "notebook") Label(plan, size = 13.sp, color = c.textDim)
-                    Spacer(Modifier.height(14.dp))
-                    if (look.kimiLike) Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        windows.forEach { (label, w) -> KimiLimit(label.substringBefore(" ·").removeSuffix(" limit"), w, Modifier.weight(1f)) }
-                    } else windows.forEachIndexed { i, (label, w) ->
-                        if (i > 0) Spacer(Modifier.height(14.dp))
-                        LimitRow(label, w)
-                    }
-                }
-                if (look != "cards") Divider(look)
                 Section(look) { ContextBlock(chat, ctx) }
                 if (chat != null) {
                     if (look != "cards") Divider(look)

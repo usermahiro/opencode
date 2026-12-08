@@ -1,10 +1,6 @@
 package com.celoext.ui.components
 
-import com.celoext.ui.theme.kimiLike
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -21,19 +17,21 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,7 +43,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,8 +52,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -193,16 +188,37 @@ fun OcSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
 
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Txt(text, modifier.padding(start = 20.dp, top = 22.dp, bottom = 8.dp), size = 14.sp, color = Oc.c.accent, weight = FontWeight.Medium)
+    Txt(text, modifier.padding(start = 22.dp, top = 20.dp, bottom = 8.dp), size = 13.sp, color = Oc.c.textDim, weight = FontWeight.Medium)
 }
 
-/** A group of rows in one rounded tile: 2 dp gaps between rows, large outer corners (M3 segmented list). */
+/** HyperOS 4.0 style grouped card: 20 dp corners, #18181A surface, subtle 0.5 dp inner dividers. */
 @Composable
 fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Oc.round(28.dp)),
-        verticalArrangement = Arrangement.spacedBy(2.dp), content = content,
+        modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Oc.c.border),
+        verticalArrangement = Arrangement.spacedBy(0.5.dp), content = content,
     )
+}
+
+/** Vivid HyperOS squircle badge color per icon. */
+private fun hyperBadgeColor(icon: ImageVector, danger: Boolean): Color {
+    if (danger) return Color(0xFFFF453A)
+    return when (icon) {
+        Ic.Key -> Color(0xFFF7B500)
+        Ic.Cpu, Ic.Sparkle -> Color(0xFF7B61FF)
+        Ic.Server, Ic.Terminal -> Color(0xFF247BFF)
+        Ic.Router -> Color(0xFF19C358)
+        Ic.Shield -> Color(0xFFFF453A)
+        Ic.Code -> Color(0xFF0A84FF)
+        Ic.Archive -> Color(0xFF30B0C7)
+        Ic.Bot -> Color(0xFFFF6B35)
+        Ic.Scroll -> Color(0xFFFF9500)
+        Ic.Moon, Ic.Sun -> Color(0xFF5E5CE6)
+        Ic.FontSize -> Color(0xFFAF52DE)
+        Ic.Vibrate, Ic.ListCheck -> Color(0xFFFF375F)
+        Ic.Plus -> Color(0xFF247BFF)
+        else -> Color(0xFF636366)
+    }
 }
 
 @Composable
@@ -221,30 +237,29 @@ fun SettingsRow(
     Row(
         modifier.fillMaxWidth().background(c.surface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .defaultMinSize(minHeight = 64.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+            .defaultMinSize(minHeight = 60.dp).padding(horizontal = 18.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             val danger = titleColor != c.text
-            Box(Modifier.size(40.dp).clip(CircleShape).background(if (danger) titleColor.copy(alpha = .14f) else c.progressTrack), contentAlignment = Alignment.Center) {
-                Ico(icon, tint = if (danger) titleColor else c.text, size = 22.dp)
+            val badgeBg = hyperBadgeColor(icon, danger)
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Ico(icon, tint = Color.White, size = 19.dp)
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Txt(title, size = 16.sp, color = titleColor)
-            if (subtitle != null) Txt(subtitle, size = 14.sp, color = c.textDim, modifier = Modifier.padding(top = 2.dp))
+            Txt(title, size = 16.sp, color = titleColor, weight = FontWeight.Medium)
+            if (subtitle != null) Txt(subtitle, size = 13.sp, color = c.textDim, modifier = Modifier.padding(top = 2.dp))
         }
         if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() }
-        if (chevron) Ico(Ic.ChevronRight, tint = c.textDim, size = 22.dp)
+        if (chevron) Ico(Ic.ChevronRight, tint = c.textDim.copy(alpha = 0.7f), size = 20.dp)
     }
 }
 
-
-@Composable
-fun Card(modifier: Modifier = Modifier, shape: Shape = Oc.round(16.dp), content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.clip(shape).background(Oc.c.surface), content = content)
-}
 
 /** The mark: an alpha mask tinted with [color] (the accent by default). */
 @Composable
@@ -264,18 +279,6 @@ fun Spinner(size: Dp = 22.dp, color: Color = Oc.c.accent, stroke: Dp = 2.5.dp) {
         val w = stroke.toPx()
         drawArc(color, 0f, 270f, false, topLeft = Offset(w / 2, w / 2), size = Size(this.size.width - w, this.size.height - w), style = Stroke(w, cap = StrokeCap.Round))
     }
-}
-
-/** Work indicator: the mark, softly pulsing. */
-@Composable
-fun PulsingLogo(size: Dp = 22.dp, color: Color = Oc.c.accent) {
-    val t = rememberInfiniteTransition(label = "pulse")
-    val blink by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "blink")
-    androidx.compose.foundation.Image(
-        painter = androidx.compose.ui.res.painterResource(com.celoext.R.drawable.logo_mark),
-        contentDescription = null, modifier = Modifier.size(size).alpha(blink),
-        contentScale = androidx.compose.ui.layout.ContentScale.Fit, colorFilter = ColorFilter.tint(color),
-    )
 }
 
 @Composable
@@ -336,7 +339,7 @@ fun OcSheet(
         scrimColor = c.scrim,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
-        Column(Modifier.navigationBarsPadding()) {
+        Column(Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
             if (title != null) {
                 Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp)) {
                     IconBtn(if (onBack != null) Ic.Back else Ic.Close, onBack ?: onDismiss, Modifier.align(Alignment.CenterStart))
@@ -364,7 +367,7 @@ fun OcDialog(
         containerColor = c.surfaceHigh,
         shape = Oc.round(28.dp),
         title = { Txt(title, size = 24.sp) },
-        text = content,
+        text = { Column(Modifier.imePadding()) { content() } },
         confirmButton = {
             if (onConfirm != null) androidx.compose.material3.TextButton(onClick = onConfirm) {
                 Text(confirmText, color = if (danger) c.danger else c.accent, fontFamily = Oc.body)

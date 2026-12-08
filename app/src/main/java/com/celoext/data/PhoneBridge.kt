@@ -1,6 +1,5 @@
 package com.celoext.data
 
-import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -12,7 +11,6 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -22,7 +20,6 @@ import com.celoext.R
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
@@ -30,7 +27,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -51,7 +47,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
-import kotlin.coroutines.resume
 
 /**
  * Bridge between the agent and the phone. The OpenCode server lives in the environment on this same phone,
@@ -184,9 +179,10 @@ object PhoneBridge {
     )
 
     private fun servePreview(out: OutputStream, guest: String) {
-        val root = Graph.paths.host("/").canonicalFile
-        var f = Graph.paths.host(guest).canonicalFile
-        if (f.path != root.path && !f.path.startsWith(root.path + File.separator)) return respond(out, 404, "text/plain", ByteArray(0))
+        // The agent passes real Android paths (its home is the native home); the classic /root form works too.
+        val roots = listOf(Graph.paths.rootfs, Graph.paths.nativeHome).map { it.canonicalFile }
+        var f = Graph.paths.host(runCatching { Graph.paths.clientPath(guest) }.getOrDefault(guest)).canonicalFile
+        if (roots.none { f.path == it.path || f.path.startsWith(it.path + File.separator) }) return respond(out, 404, "text/plain", ByteArray(0))
         if (f.isDirectory) f = File(f, "index.html")
         if (!f.isFile) return respond(out, 404, "text/plain", "not found".toByteArray())
         // stream the file instead of loading it whole (a big video would run the app out of memory)
@@ -350,8 +346,11 @@ object PhoneBridge {
         val shot = withTimeoutOrNull(180_000) { d.await() } ?: error("No photo was taken.")
         val name = "photo-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".jpg"
         val dest = File(Graph.paths.host(dir), name).apply { parentFile?.mkdirs() }
-        shot.copyTo(dest, overwrite = true); shot.delete()
-        return "Saved ${dir.trimEnd('/')}/$name"
+        // A save folder outside the app sandbox (an OEM-blocked storage area) can throw EACCES: chmod through su, then retry.
+        com.celoext.runtime.Root.withRetry(dest) { shot.copyTo(dest, overwrite = true) }
+        shot.delete()
+        // The native agent can't see /root: report the path in its own view.
+        return "Saved ${com.celoext.Graph.paths.serverPath(dir.trimEnd('/'))}/$name"
     }
 
     private fun saveToDownloads(guest: String): String {
