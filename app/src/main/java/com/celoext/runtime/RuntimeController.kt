@@ -54,7 +54,8 @@ class RuntimeController(
         val OPTIONAL_DEBS = setOf(
             "ripgrep", "pcre2", "bash", "curl", "ca-certificates", "git", "fd", "jq",
             "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
-            "openjdk-21", "apktool", "jadx", "aapt", "aapt2", "apksigner", "d8", "ecj", "smali", "zipalign", "binutils",
+            "openjdk-21", "apktool", "jadx", "aapt", "aapt2", "apksigner", "d8", "ecj", "smali", "zipalign",
+            "binutils", "llvm", "zstd", "cpio", "coreutils", "sed", "gawk", "grep", "findutils",
         )
         val TERMUX_DEBS = listOf(
             Deb("bun", "pool/main/b/bun/bun_1.4.5_aarch64.deb", "ebc12e294c3ee6dde21f8a78c1dd42f3304a599b68ebd074333838cff2d0e880"),
@@ -87,7 +88,16 @@ class RuntimeController(
             Deb("ecj", "", "latest"),
             Deb("smali", "", "latest"),
             Deb("zipalign", "", "latest"),
+            // Kernel / Binary / Native Library / Boot image & GNU utils
             Deb("binutils", "", "latest"),
+            Deb("llvm", "", "latest"),
+            Deb("zstd", "", "latest"),
+            Deb("cpio", "", "latest"),
+            Deb("coreutils", "", "latest"),
+            Deb("sed", "", "latest"),
+            Deb("gawk", "", "latest"),
+            Deb("grep", "", "latest"),
+            Deb("findutils", "", "latest"),
         )
     }
 
@@ -398,6 +408,14 @@ class RuntimeController(
         "smali" -> File(usrRoot, "bin/smali").isFile
         "zipalign" -> File(usrRoot, "bin/zipalign").isFile
         "binutils" -> File(usrRoot, "bin/objdump").isFile || File(usrRoot, "bin/readelf").isFile
+        "llvm" -> File(usrRoot, "bin/llvm-objdump").isFile || File(usrRoot, "bin/llvm-nm").isFile
+        "zstd" -> File(usrRoot, "bin/zstd").isFile
+        "cpio" -> File(usrRoot, "bin/cpio").isFile
+        "coreutils" -> File(usrRoot, "bin/sha256sum").isFile
+        "sed" -> File(usrRoot, "bin/sed").isFile
+        "gawk" -> File(usrRoot, "bin/gawk").isFile || File(usrRoot, "bin/awk").isFile
+        "grep" -> File(usrRoot, "bin/grep").isFile
+        "findutils" -> File(usrRoot, "bin/find").isFile
         else -> false
     }
 
