@@ -183,3 +183,8 @@ private fun SessionRow(s: Session, status: String?, nav: Nav, close: () -> Unit)
         }
     }
 }
+
+/** One-shot flag so tapping Search in the drawer opens the search box on RecentsScreen. */
+object SearchHandoff {
+    var pending = false
+}

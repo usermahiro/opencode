@@ -14,6 +14,13 @@
   <img src="https://img.shields.io/badge/UI-Obsidian%20%2F%20Indigo-0D0F14?style=for-the-badge" alt="Obsidian UI">
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/home.jpg" width="23%" alt="Home">
+  <img src="docs/screenshots/drawer.jpg" width="23%" alt="Navigation Drawer">
+  <img src="docs/screenshots/providers.jpg" width="23%" alt="Providers">
+  <img src="docs/screenshots/skills.jpg" width="23%" alt="Slash Commands">
+</p>
+
 ---
 
 ## What's New in the Redesign
