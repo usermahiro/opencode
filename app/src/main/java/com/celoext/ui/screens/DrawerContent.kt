@@ -85,28 +85,32 @@ fun DrawerContent(nav: Nav, close: () -> Unit) {
             }
             item {
                 val navs = listOf(
-                    Triple("Projects", Ic.Folder, Route.Projects),
-                    Triple("Providers", Ic.Key, Route.Providers),
-                    Triple("9Router", Ic.Router, Route.NineRouter),
-                    Triple("Settings", Ic.Sliders, Route.Settings),
+                    Triple("Projects", Ic.Folder to Color(0xFF247BFF), Route.Projects),
+                    Triple("Providers", Ic.Key to Color(0xFFF7B500), Route.Providers),
+                    Triple("9Router", Ic.Router to Color(0xFF19C358), Route.NineRouter),
+                    Triple("Settings", Ic.Sliders to Color(0xFF7B61FF), Route.Settings),
                 )
                 Column(
                     Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     navs.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { (label, icon, route) ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { (label, iconPair, route) ->
                                 Row(
                                     Modifier.weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(18.dp))
                                         .background(c.surface)
-                                        .border(1.dp, c.border, RoundedCornerShape(14.dp))
                                         .tap(scale = 0.97f) { go(route) }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(horizontal = 14.dp, vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Ico(icon, tint = c.accent, size = 18.dp)
+                                    Box(
+                                        Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(iconPair.second),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Ico(iconPair.first, tint = Color.White, size = 18.dp)
+                                    }
                                     Spacer(Modifier.width(10.dp))
                                     Txt(label, size = 14.sp, weight = FontWeight.Medium, maxLines = 1)
                                 }

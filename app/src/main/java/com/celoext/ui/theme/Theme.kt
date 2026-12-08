@@ -50,25 +50,25 @@ class OcColors(
     val scrim: Color,
 )
 
-// Modern Obsidian / Indigo palette: deep slate-black surfaces, crisp contrast, indigo accent.
+// HyperOS 4.0 AMOLED palette: pure black background, #18181A rounded cards, vivid HyperOS blue accent.
 val DarkColors = OcColors(
     isDark = true,
-    bg = Color(0xFF0D0F14), surface = Color(0xFF151922), surfaceHigh = Color(0xFF1E2432),
-    text = Color(0xFFF3F5F9), textDim = Color(0xFF94A0B8), border = Color(0xFF262E40),
-    accent = Color(0xFF818CF8), link = Color(0xFF60A5FA), toggleOn = Color(0xFF6366F1),
-    progressTrack = Color(0xFF1E293B), progressFill = Color(0xFF818CF8),
-    danger = Color(0xFFF87171), ok = Color(0xFF34D399), warn = Color(0xFFFBBF24),
-    userBubble = Color(0xFF1E2538), codeBg = Color(0xFF0A0C10), scrim = Color(0x99000000),
+    bg = Color(0xFF000000), surface = Color(0xFF18181A), surfaceHigh = Color(0xFF232326),
+    text = Color(0xFFFFFFFF), textDim = Color(0xFF8E8E93), border = Color(0xFF262629),
+    accent = Color(0xFF247BFF), link = Color(0xFF3B8BFF), toggleOn = Color(0xFF247BFF),
+    progressTrack = Color(0xFF1C2A45), progressFill = Color(0xFF247BFF),
+    danger = Color(0xFFFF453A), ok = Color(0xFF19C358), warn = Color(0xFFF7B500),
+    userBubble = Color(0xFF1C2438), codeBg = Color(0xFF111113), scrim = Color(0xAA000000),
 )
 
 val LightColors = OcColors(
     isDark = false,
-    bg = Color(0xFFF8FAFC), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFF1F5F9),
-    text = Color(0xFF0F172A), textDim = Color(0xFF64748B), border = Color(0xFFE2E8F0),
-    accent = Color(0xFF4F46E5), link = Color(0xFF2563EB), toggleOn = Color(0xFF4F46E5),
-    progressTrack = Color(0xFFE0E7FF), progressFill = Color(0xFF4F46E5),
-    danger = Color(0xFFDC2626), ok = Color(0xFF059669), warn = Color(0xFFD97706),
-    userBubble = Color(0xFFEEF2FF), codeBg = Color(0xFFF1F5F9), scrim = Color(0x66000000),
+    bg = Color(0xFFF2F2F7), surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFE5E5EA),
+    text = Color(0xFF000000), textDim = Color(0xFF6C6C70), border = Color(0xFFE5E5EA),
+    accent = Color(0xFF007AFF), link = Color(0xFF007AFF), toggleOn = Color(0xFF007AFF),
+    progressTrack = Color(0xFFD6E6FF), progressFill = Color(0xFF007AFF),
+    danger = Color(0xFFFF3B30), ok = Color(0xFF34C759), warn = Color(0xFFFF9500),
+    userBubble = Color(0xFFE5F0FF), codeBg = Color(0xFFF2F2F7), scrim = Color(0x66000000),
 )
 
 // OpenCode desktop: tokens taken from the app's stylesheets (dark #151515, text #ededed, accent #9dbefe, Inter).

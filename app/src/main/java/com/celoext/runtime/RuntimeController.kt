@@ -107,6 +107,7 @@ class RuntimeController(
             }
             step("Preparing native runtime", null)
             paths.libDir.mkdirs()
+            runCatching { File(paths.nativeDir, "libtalloc.so").copyTo(File(paths.libDir, "libtalloc.so.2"), overwrite = true) }
 
             migrateLegacyHome()
             Vault.restore()
