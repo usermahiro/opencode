@@ -54,19 +54,27 @@ fun DefaultHome(nav: Nav, code: Boolean, onPick: (String) -> Unit) {
         Spacer(Modifier.height(14.dp))
         StatusPill(code)
         Spacer(Modifier.height(22.dp))
-        ideas(code).chunked(2).forEach { row ->
+        val badgeColors = listOf(
+            androidx.compose.ui.graphics.Color(0xFF247BFF),
+            androidx.compose.ui.graphics.Color(0xFF19C358),
+            androidx.compose.ui.graphics.Color(0xFF7B61FF),
+            androidx.compose.ui.graphics.Color(0xFFF7B500),
+        )
+        val list = ideas(code)
+        list.chunked(2).forEachIndexed { rIdx, row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { i ->
+                row.forEachIndexed { cIdx, i ->
+                    val badge = badgeColors[(rIdx * 2 + cIdx) % badgeColors.size]
                     Column(
-                        Modifier.weight(1f).clip(Oc.round(18.dp)).background(c.surface).border(1.dp, c.border, Oc.round(18.dp))
-                            .tap(scale = 0.97f) { onPick(i.prompt) }.padding(14.dp),
+                        Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(c.surface)
+                            .tap(scale = 0.97f) { onPick(i.prompt) }.padding(16.dp),
                     ) {
-                        Box(Modifier.size(34.dp).clip(Oc.round(10.dp)).background(c.progressTrack), contentAlignment = Alignment.Center) {
-                            Ico(i.icon, tint = c.accent, size = 18.dp)
+                        Box(Modifier.size(34.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(badge), contentAlignment = Alignment.Center) {
+                            Ico(i.icon, tint = androidx.compose.ui.graphics.Color.White, size = 19.dp)
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
                         Txt(i.title, size = 16.sp, weight = FontWeight.SemiBold)
-                        Txt(i.sub, size = 14.sp, color = c.textDim, maxLines = 1)
+                        Txt(i.sub, size = 13.sp, color = c.textDim, maxLines = 1)
                     }
                 }
             }

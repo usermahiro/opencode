@@ -114,7 +114,7 @@ fun ComposerHost(
     onSend: () -> Unit,
     onStop: () -> Unit,
     sessionId: String? = null,
-    placeholder: String = "Chat with OpenCode…",
+    placeholder: String = "Chat with CeloAgent…",
     dashed: Boolean = false,
     modifier: Modifier = Modifier,
     onVoice: (() -> Unit)? = null,

@@ -102,7 +102,6 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
             TopBar(
                 left = { Row(verticalAlignment = Alignment.CenterVertically) { IconBtn(Ic.Menu, onMenu); com.celoext.ui.components.TopModelPill(state) } },
                 right = {
-                    com.celoext.ui.components.UsageRing(null, nav)
                     if (Oc.look.id == "cloud") com.celoext.ui.components.GhostCloudButton(ghost) { ghost = !ghost }
                     else IconBtn(Ic.Ghost, { ghost = !ghost }, tint = if (ghost) c.text else c.textDim)
                     if (code) Row(
@@ -160,7 +159,7 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
             if (Oc.look.id.kimiLike && !ghost && !state.text.startsWith("/")) com.celoext.ui.components.KimiQuickChips(nav, code) { state.text = it }
             ComposerHost(
                 state = state, nav = nav, busy = sending, dashed = ghost,
-                placeholder = if (Oc.look.id.kimiLike) "Ask me. Give me a task." else if (code) "Describe a task…" else "Chat with OpenCode…",
+                placeholder = if (Oc.look.id.kimiLike) "Ask me. Give me a task." else if (code) "Describe a task…" else "Chat with CeloAgent…",
                 onStop = {},
                 onVoice = if (code || ghost) null else ({ voiceHome = true }),
                 onSend = {
