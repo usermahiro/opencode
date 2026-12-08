@@ -45,7 +45,7 @@ object CustomProviders {
         baseUrl = "https://api.xingchiapi.com/v1",
         exampleModel = "gpt-6.1-sol",
         preferredModel = "gpt-6.1-sol",
-        pkg = "@opencode/ai/providers/openai-compatible/responses",
+        pkg = "@opencode/ai/providers/openai",
         explicitModels = listOf(
             ModelSpec("gpt-6.1-sol", "GPT-6.1 Sol", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
             ModelSpec("gpt-6.1-astra", "GPT-6.1 Astra", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
