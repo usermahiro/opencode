@@ -56,8 +56,16 @@ object CustomProviders {
         id = "dkey",
         name = "DKEY",
         baseUrl = "https://dkey.my.id/v1",
-        exampleModel = "dkey/deepseek-v4.1-flash",
-        preferredModel = "dkey/deepseek-v4.1-flash",
+        exampleModel = "dkey/gpt-6-luna",
+        preferredModel = "dkey/gpt-6-luna",
+        explicitModels = listOf(
+            ModelSpec("dkey/gpt-6-luna", "GPT-6 Luna (DKEY)", 128_000, 16_384),
+            ModelSpec("dkey/gpt-6.1-terra", "GPT-6.1 Terra (DKEY)", 128_000, 16_384),
+            ModelSpec("dkey/deepseek-v4.1-flash-1017", "DeepSeek v4.1 Flash (DKEY)", 128_000, 16_384),
+            ModelSpec("dkey/glm-5.3", "GLM-5.3 (DKEY)", 128_000, 16_384),
+            ModelSpec("dkey/glm-5.3-flash", "GLM-5.3 Flash (DKEY)", 128_000, 16_384),
+            ModelSpec("dkey/minimax-m3.1-flash", "MiniMax M3.1 Flash (DKEY)", 128_000, 16_384),
+        ),
         legacy = true,
     )
 
