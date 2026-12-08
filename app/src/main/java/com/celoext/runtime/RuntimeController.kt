@@ -52,7 +52,10 @@ class RuntimeController(
         // Without these the agent loses extra CLI tools, but opencode itself still starts, so a failed
         // download must not abort the whole setup.
         val OPTIONAL_DEBS = setOf(
-            "ripgrep", "pcre2", "bash", "curl", "ca-certificates", "git", "fd", "jq",
+            "ripgrep", "pcre2",
+            "libandroid-support", "libiconv", "readline", "ncurses", "zlib", "openssl", "libcurl",
+            "libgmp", "libandroid-glob", "libexpat", "libffi", "liblzma", "libbz2", "libzstd", "libnghttp2", "libnghttp3", "libssh2",
+            "bash", "curl", "ca-certificates", "git", "fd", "jq",
             "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
             "openjdk-21", "apktool", "jadx", "aapt", "aapt2", "apksigner", "d8", "ecj", "smali", "zipalign",
             "binutils", "llvm", "zstd", "cpio", "coreutils", "sed", "gawk", "grep", "findutils",
@@ -62,6 +65,24 @@ class RuntimeController(
             Deb("libicu", "pool/main/libi/libicu/libicu_79.1_aarch64.deb", "83c980a010e957738e3567127801d66a1b9bd7e404a4fda98788048ee57d606c"),
             Deb("ripgrep", "pool/main/r/ripgrep/ripgrep_15.2.0_aarch64.deb", "38e28bc297000517b24702568a483eca7dc3323eb6bdccc9033f031776bdcc6c"),
             Deb("pcre2", "pool/main/p/pcre2/pcre2_10.49_aarch64.deb", "c27995e5f52b8ecc9b8b3e662eb08e49f82a18bfd3f34343936acc7b23964724"),
+            // Core Termux shared libraries required by bash, coreutils, curl, git, python, node, etc.
+            Deb("libandroid-support", "", "latest"),
+            Deb("libiconv", "", "latest"),
+            Deb("ncurses", "", "latest"),
+            Deb("readline", "", "latest"),
+            Deb("zlib", "", "latest"),
+            Deb("openssl", "", "latest"),
+            Deb("libnghttp2", "", "latest"),
+            Deb("libnghttp3", "", "latest"),
+            Deb("libssh2", "", "latest"),
+            Deb("libcurl", "", "latest"),
+            Deb("libgmp", "", "latest"),
+            Deb("libandroid-glob", "", "latest"),
+            Deb("libexpat", "", "latest"),
+            Deb("libffi", "", "latest"),
+            Deb("liblzma", "", "latest"),
+            Deb("libbz2", "", "latest"),
+            Deb("libzstd", "", "latest"),
             // Dynamic index-resolved native CLI tools (no Ubuntu rootfs needed)
             Deb("bash", "", "latest"),
             Deb("curl", "", "latest"),
@@ -383,6 +404,23 @@ class RuntimeController(
         "libicu" -> File(usrRoot, "lib").listFiles()?.any { it.name.startsWith("libicuuc.so.") } == true
         "ripgrep" -> File(usrRoot, "bin/rg").isFile
         "pcre2" -> File(usrRoot, "lib/libpcre2-8.so").isFile
+        "libandroid-support" -> File(usrRoot, "lib/libandroid-support.so").isFile
+        "libiconv" -> File(usrRoot, "lib/libiconv.so").isFile
+        "ncurses" -> File(usrRoot, "lib/libncursesw.so").isFile
+        "readline" -> File(usrRoot, "lib/libreadline.so").isFile
+        "zlib" -> File(usrRoot, "lib/libz.so").isFile
+        "openssl" -> File(usrRoot, "lib/libssl.so").isFile
+        "libcurl" -> File(usrRoot, "lib/libcurl.so").isFile
+        "libgmp" -> File(usrRoot, "lib/libgmp.so").isFile
+        "libandroid-glob" -> File(usrRoot, "lib/libandroid-glob.so").isFile
+        "libexpat" -> File(usrRoot, "lib/libexpat.so").isFile
+        "libffi" -> File(usrRoot, "lib/libffi.so").isFile
+        "liblzma" -> File(usrRoot, "lib/liblzma.so").isFile
+        "libbz2" -> File(usrRoot, "lib/libbz2.so").isFile
+        "libzstd" -> File(usrRoot, "lib/libzstd.so").isFile
+        "libnghttp2" -> File(usrRoot, "lib/libnghttp2.so").isFile
+        "libnghttp3" -> File(usrRoot, "lib/libnghttp3.so").isFile
+        "libssh2" -> File(usrRoot, "lib/libssh2.so").isFile
         "bash" -> File(usrRoot, "bin/bash").isFile
         "curl" -> File(usrRoot, "bin/curl").isFile
         "ca-certificates" -> File(usrRoot, "etc/tls/cert.pem").isFile
