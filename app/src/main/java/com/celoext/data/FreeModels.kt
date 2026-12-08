@@ -42,13 +42,20 @@ object FreeModels {
     }.getOrDefault(emptyList())
 
     /** Applied through the server: it writes the global config and picks it up at once (editing the file by hand would need a restart). */
-    internal suspend fun apply(providerId: String, block: JSONObject?) {
+    internal suspend fun apply(
+        providerId: String,
+        block: JSONObject?,
+        namespace: String = "providers",
+        extra: JSONObject? = null,
+    ) {
         val disabled = disabledList().filter { it != providerId }.toMutableList()
         if (block == null) disabled.add(providerId)
         val patch = JSONObject().put("disabled_providers", org.json.JSONArray(disabled))
         if (block != null) {
-            // OpenCode 2.x global config uses the plural `providers` namespace.
-            patch.put("providers", JSONObject().put(providerId, block))
+            patch.put(namespace, JSONObject().put(providerId, block))
+        }
+        if (extra != null) {
+            for (k in extra.keys()) patch.put(k, extra.get(k))
         }
         val jsonPatch = com.celoext.api.OcJson.parseToJsonElement(patch.toString()) as kotlinx.serialization.json.JsonObject
         try {
