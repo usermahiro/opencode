@@ -53,24 +53,19 @@ class RuntimeController(
         // download must not abort the whole setup.
         val OPTIONAL_DEBS = setOf(
             "ripgrep", "pcre2",
-            "libandroid-support", "libiconv", "readline", "ncurses", "zlib", "openssl", "libcurl",
-            "libgmp", "libandroid-glob", "libexpat", "libffi", "liblzma", "libbz2", "libzstd",
-            "libnghttp2", "libnghttp3", "libngtcp2", "libssh2", "libidn2", "libunistring", "libpsl", "brotli", "c-ares",
-            "bash", "curl", "ca-certificates", "git", "fd", "jq",
-            "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
-            "openjdk-21", "apktool", "jadx", "aapt", "aapt2", "apksigner", "d8", "ecj", "smali", "zipalign",
-            "binutils", "llvm", "zstd", "cpio", "sed", "gawk", "grep", "findutils",
+            "libandroid-support", "libiconv", "zlib", "openssl", "libnghttp2", "libnghttp3",
+            "libngtcp2", "libssh2", "libidn2", "libunistring", "libpsl", "brotli", "c-ares",
+            "libcurl", "libexpat", "libffi", "liblzma", "libbz2", "ca-certificates",
+            "curl", "git", "gh", "python", "zip", "unzip",
         )
         val TERMUX_DEBS = listOf(
             Deb("bun", "pool/main/b/bun/bun_1.4.5_aarch64.deb", "ebc12e294c3ee6dde21f8a78c1dd42f3304a599b68ebd074333838cff2d0e880"),
             Deb("libicu", "pool/main/libi/libicu/libicu_79.1_aarch64.deb", "83c980a010e957738e3567127801d66a1b9bd7e404a4fda98788048ee57d606c"),
             Deb("ripgrep", "pool/main/r/ripgrep/ripgrep_15.2.0_aarch64.deb", "38e28bc297000517b24702568a483eca7dc3323eb6bdccc9033f031776bdcc6c"),
             Deb("pcre2", "pool/main/p/pcre2/pcre2_10.49_aarch64.deb", "c27995e5f52b8ecc9b8b3e662eb08e49f82a18bfd3f34343936acc7b23964724"),
-            // Core Termux shared libraries required by bash, coreutils, curl, git, python, node, etc.
+            // Minimal shared libs for curl, git, gh, python
             Deb("libandroid-support", "", "latest"),
             Deb("libiconv", "", "latest"),
-            Deb("ncurses", "", "latest"),
-            Deb("readline", "", "latest"),
             Deb("zlib", "", "latest"),
             Deb("openssl", "", "latest"),
             Deb("libnghttp2", "", "latest"),
@@ -83,48 +78,18 @@ class RuntimeController(
             Deb("brotli", "", "latest"),
             Deb("c-ares", "", "latest"),
             Deb("libcurl", "", "latest"),
-            Deb("libgmp", "", "latest"),
-            Deb("libandroid-glob", "", "latest"),
             Deb("libexpat", "", "latest"),
             Deb("libffi", "", "latest"),
             Deb("liblzma", "", "latest"),
             Deb("libbz2", "", "latest"),
-            Deb("libzstd", "", "latest"),
-            // Dynamic index-resolved native CLI tools (no Ubuntu rootfs needed)
-            Deb("bash", "", "latest"),
-            Deb("curl", "", "latest"),
             Deb("ca-certificates", "", "latest"),
+            // Essential CLI tools only (agent can install JS/TS packages anytime via bun)
+            Deb("curl", "", "latest"),
             Deb("git", "", "latest"),
-            Deb("fd", "", "latest"),
-            Deb("jq", "", "latest"),
-            Deb("unzip", "", "latest"),
-            Deb("zip", "", "latest"),
-            Deb("tar", "", "latest"),
+            Deb("gh", "", "latest"),
             Deb("python", "", "latest"),
-            Deb("nodejs-lts", "", "latest"),
-            Deb("openssh", "", "latest"),
-            Deb("sqlite", "", "latest"),
-            Deb("tree", "", "latest"),
-            // Java / Android / APK / Smali reverse-engineering & build toolchain
-            Deb("openjdk-21", "", "latest"),
-            Deb("apktool", "", "latest"),
-            Deb("jadx", "", "latest"),
-            Deb("aapt", "", "latest"),
-            Deb("aapt2", "", "latest"),
-            Deb("apksigner", "", "latest"),
-            Deb("d8", "", "latest"),
-            Deb("ecj", "", "latest"),
-            Deb("smali", "", "latest"),
-            Deb("zipalign", "", "latest"),
-            // Kernel / Binary / Native Library / Boot image & GNU utils
-            Deb("binutils", "", "latest"),
-            Deb("llvm", "", "latest"),
-            Deb("zstd", "", "latest"),
-            Deb("cpio", "", "latest"),
-            Deb("sed", "", "latest"),
-            Deb("gawk", "", "latest"),
-            Deb("grep", "", "latest"),
-            Deb("findutils", "", "latest"),
+            Deb("zip", "", "latest"),
+            Deb("unzip", "", "latest"),
         )
     }
 
@@ -439,6 +404,7 @@ class RuntimeController(
         "curl" -> File(usrRoot, "bin/curl").isFile
         "ca-certificates" -> File(usrRoot, "etc/tls/cert.pem").isFile
         "git" -> File(usrRoot, "bin/git").isFile
+        "gh" -> File(usrRoot, "bin/gh").isFile
         "fd" -> File(usrRoot, "bin/fd").isFile
         "jq" -> File(usrRoot, "bin/jq").isFile
         "unzip" -> File(usrRoot, "bin/unzip").isFile
