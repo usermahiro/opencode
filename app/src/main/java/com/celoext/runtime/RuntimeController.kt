@@ -54,7 +54,7 @@ class RuntimeController(
         val OPTIONAL_DEBS = setOf(
             "ripgrep", "pcre2", "bash", "curl", "ca-certificates", "git", "fd", "jq",
             "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
-            "openjdk-21", "apktool", "jadx",
+            "openjdk-21", "apktool", "jadx", "aapt", "aapt2", "apksigner", "d8", "ecj", "smali", "zipalign", "binutils",
         )
         val TERMUX_DEBS = listOf(
             Deb("bun", "pool/main/b/bun/bun_1.4.5_aarch64.deb", "ebc12e294c3ee6dde21f8a78c1dd42f3304a599b68ebd074333838cff2d0e880"),
@@ -76,9 +76,18 @@ class RuntimeController(
             Deb("openssh", "", "latest"),
             Deb("sqlite", "", "latest"),
             Deb("tree", "", "latest"),
+            // Java / Android / APK / Smali reverse-engineering & build toolchain
             Deb("openjdk-21", "", "latest"),
             Deb("apktool", "", "latest"),
             Deb("jadx", "", "latest"),
+            Deb("aapt", "", "latest"),
+            Deb("aapt2", "", "latest"),
+            Deb("apksigner", "", "latest"),
+            Deb("d8", "", "latest"),
+            Deb("ecj", "", "latest"),
+            Deb("smali", "", "latest"),
+            Deb("zipalign", "", "latest"),
+            Deb("binutils", "", "latest"),
         )
     }
 
@@ -381,6 +390,14 @@ class RuntimeController(
         "openjdk-21" -> File(usrRoot, "lib/jvm/java-21-openjdk/bin/java").isFile || File(usrRoot, "bin/java").isFile
         "apktool" -> File(usrRoot, "bin/apktool").isFile
         "jadx" -> File(usrRoot, "bin/jadx").isFile
+        "aapt" -> File(usrRoot, "bin/aapt").isFile
+        "aapt2" -> File(usrRoot, "bin/aapt2").isFile
+        "apksigner" -> File(usrRoot, "bin/apksigner").isFile
+        "d8" -> File(usrRoot, "bin/d8").isFile
+        "ecj" -> File(usrRoot, "bin/ecj").isFile
+        "smali" -> File(usrRoot, "bin/smali").isFile
+        "zipalign" -> File(usrRoot, "bin/zipalign").isFile
+        "binutils" -> File(usrRoot, "bin/objdump").isFile || File(usrRoot, "bin/readelf").isFile
         else -> false
     }
 
@@ -392,7 +409,8 @@ class RuntimeController(
         "XDG_STATE_HOME" to File(paths.nativeHome, ".local/state").path,
         "XDG_CACHE_HOME" to File(paths.nativeHome, ".cache").path,
         "TMPDIR" to paths.tmp.path,
-        "PATH" to "${paths.nativeBin.path}:/system/bin:/system/xbin",
+        "JAVA_HOME" to File(paths.nativeUsr, "data/data/com.termux/files/usr/lib/jvm/java-21-openjdk").path,
+        "PATH" to "${paths.nativeBin.path}:${File(paths.nativeUsr, "data/data/com.termux/files/usr/lib/jvm/java-21-openjdk/bin").path}:/system/bin:/system/xbin",
         "LD_LIBRARY_PATH" to "${paths.nativeLib.path}:${paths.nativeDir}",
         "LANG" to "C.UTF-8",
         "TERM" to "xterm-256color",
