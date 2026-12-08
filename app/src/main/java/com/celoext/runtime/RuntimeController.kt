@@ -53,7 +53,7 @@ class RuntimeController(
         // download must not abort the whole setup.
         val OPTIONAL_DEBS = setOf(
             "ripgrep", "pcre2", "bash", "curl", "ca-certificates", "git", "fd", "jq",
-            "unzip", "zip", "tar", "python", "openssh", "sqlite", "tree",
+            "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
         )
         val TERMUX_DEBS = listOf(
             Deb("bun", "pool/main/b/bun/bun_1.4.5_aarch64.deb", "ebc12e294c3ee6dde21f8a78c1dd42f3304a599b68ebd074333838cff2d0e880"),
@@ -71,6 +71,7 @@ class RuntimeController(
             Deb("zip", "", "latest"),
             Deb("tar", "", "latest"),
             Deb("python", "", "latest"),
+            Deb("nodejs-lts", "", "latest"),
             Deb("openssh", "", "latest"),
             Deb("sqlite", "", "latest"),
             Deb("tree", "", "latest"),
@@ -368,6 +369,7 @@ class RuntimeController(
         "zip" -> File(usrRoot, "bin/zip").isFile
         "tar" -> File(usrRoot, "bin/tar").isFile
         "python" -> File(usrRoot, "bin/python3").isFile || File(usrRoot, "bin/python").isFile
+        "nodejs-lts" -> File(usrRoot, "bin/node").isFile
         "openssh" -> File(usrRoot, "bin/ssh").isFile
         "sqlite" -> File(usrRoot, "bin/sqlite3").isFile
         "tree" -> File(usrRoot, "bin/tree").isFile
