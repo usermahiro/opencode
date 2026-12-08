@@ -59,7 +59,7 @@ class RuntimeController(
             "bash", "curl", "ca-certificates", "git", "fd", "jq",
             "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
             "openjdk-21", "apktool", "jadx", "aapt", "aapt2", "apksigner", "d8", "ecj", "smali", "zipalign",
-            "binutils", "llvm", "zstd", "cpio", "coreutils", "sed", "gawk", "grep", "findutils",
+            "binutils", "llvm", "zstd", "cpio", "sed", "gawk", "grep", "findutils",
         )
         val TERMUX_DEBS = listOf(
             Deb("bun", "pool/main/b/bun/bun_1.4.5_aarch64.deb", "ebc12e294c3ee6dde21f8a78c1dd42f3304a599b68ebd074333838cff2d0e880"),
@@ -121,7 +121,6 @@ class RuntimeController(
             Deb("llvm", "", "latest"),
             Deb("zstd", "", "latest"),
             Deb("cpio", "", "latest"),
-            Deb("coreutils", "", "latest"),
             Deb("sed", "", "latest"),
             Deb("gawk", "", "latest"),
             Deb("grep", "", "latest"),
@@ -270,6 +269,8 @@ class RuntimeController(
             }
         }
         if (!File(usrRoot, "bin/bun").isFile) error("bun did not land in the Termux layout; install failed")
+        // Remove Termux printf if left over from an earlier install so /system/bin/printf is used (avoids libandroid-selinux.so dependency).
+        runCatching { File(usrRoot, "bin/printf").delete() }
         paths.tmp.mkdirs()
         paths.nativeHome.mkdirs()
         paths.nativeHome.resolve("work").mkdirs()
@@ -478,6 +479,8 @@ class RuntimeController(
         "XDG_STATE_HOME" to File(paths.nativeHome, ".local/state").path,
         "XDG_CACHE_HOME" to File(paths.nativeHome, ".cache").path,
         "TMPDIR" to paths.tmp.path,
+        "CURL_CA_BUNDLE" to File(paths.nativeUsr, "data/data/com.termux/files/usr/etc/tls/cert.pem").path,
+        "SSL_CERT_FILE" to File(paths.nativeUsr, "data/data/com.termux/files/usr/etc/tls/cert.pem").path,
         "JAVA_HOME" to File(paths.nativeUsr, "data/data/com.termux/files/usr/lib/jvm/java-21-openjdk").path,
         "PATH" to "${paths.nativeBin.path}:${File(paths.nativeUsr, "data/data/com.termux/files/usr/lib/jvm/java-21-openjdk/bin").path}:/system/bin:/system/xbin",
         "LD_LIBRARY_PATH" to "${paths.nativeLib.path}:${paths.nativeDir}",
