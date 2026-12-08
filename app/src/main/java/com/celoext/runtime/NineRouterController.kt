@@ -20,15 +20,8 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 /**
- * Runs the 9Router gateway (https://github.com/decolua/9router) as a second process inside the
- * same Ubuntu rootfs as `opencode serve`.
- *
- * Nothing is installed with apt or npm: npm in proot tries to create `/usr` with the wrong
- * ownership and fails, and Ubuntu 24.04 ships Node 18 while the 9Router dashboard needs Node 20+.
- * Instead the official Node 22 tarball and the published 9router npm tarball are downloaded on
- * the Android side, unpacked with [TarExtractor], and only the files that are needed are copied
- * into the rootfs. The server then runs as `node /opt/9router/app/custom-server.js`, so the app
- * and the dashboard WebView reach it on 127.0.0.1 like any other localhost service.
+ * Runs the 9Router gateway (https://github.com/decolua/9router) natively using the same
+ * Termux bionic `bun` runtime as OpenCode — no Ubuntu rootfs and no proot required.
  */
 class NineRouterController(
     private val app: Application,
@@ -37,52 +30,22 @@ class NineRouterController(
 ) {
     companion object {
         const val DEFAULT_PORT = 20128
-        /** Node binary inside the guest (official release, v22 line: Next 16 needs >= 20.9). */
-        const val NODE_BIN = "/usr/local/bin/node"
-        /** Unpacked npm package: package/app is the Next standalone build. */
-        const val APP_DIR = "/opt/9router/app"
-        const val SERVER_JS = "$APP_DIR/custom-server.js"
-        const val NODE_DIST = "https://nodejs.org/dist/latest-v22.x"
         const val REGISTRY = "https://registry.npmjs.org/9router/latest"
-        /**
-         * The Next server that custom-server.js spawns renames itself ("next-server (v16…)"), so
-         * `pkill -f 9router` misses it and it keeps the port forever (EADDRINUSE on every restart).
-         * Scan /proc for anything running from the 9Router app dir or with a matching command line.
-         * The [x] brackets stop this script (and the proot that carries it) from matching itself.
-         */
-        private val KILL_SCRIPT = """
-            port=${'$'}1
-            if [ -n "${'$'}port" ]; then
-              command -v fuser >/dev/null 2>&1 && fuser -k -9 "${'$'}port/tcp" >/dev/null 2>&1
-              if command -v lsof >/dev/null 2>&1; then for q in ${'$'}(lsof -t -i tcp:"${'$'}port" 2>/dev/null); do kill -9 "${'$'}q" 2>/dev/null; done; fi
-            fi
-            for sig in TERM KILL; do
-              for d in /proc/[0-9]*; do
-                pid=${'$'}{d#/proc/}
-                [ "${'$'}pid" = "${'$'}${'$'}" ] && continue
-                cmd=${'$'}(tr '\0' ' ' < "${'$'}d/cmdline" 2>/dev/null)
-                cwd=${'$'}(readlink "${'$'}d/cwd" 2>/dev/null)
-                case "${'$'}cmd" in
-                  *[9]router*|*custom-serve[r].js*|*next-serve[r]*) kill -${'$'}sig "${'$'}pid" 2>/dev/null ;;
-                  *) [ "${'$'}cwd" = "/opt/9router/app" ] && kill -${'$'}sig "${'$'}pid" 2>/dev/null ;;
-                esac
-              done
-              sleep 0.5
-            done
-            exit 0
-        """.trimIndent()
     }
+
+    private val bunBin: File get() = File(paths.nativeBin, "bun")
+    private val appDir: File get() = File(paths.nativeHome, ".9router-app")
+    private val dataDir: File get() = File(paths.nativeHome, ".9router")
+    private val serverJs: File get() = File(appDir, "custom-server.js")
 
     val state = MutableStateFlow<NineRouterState>(
         if (installed()) NineRouterState.Stopped else NineRouterState.NotInstalled
     )
 
-    /** Both halves must exist: the node binary and the unpacked dashboard. */
-    fun installed(): Boolean =
-        File(paths.rootfs, NODE_BIN.removePrefix("/")).isFile && File(paths.rootfs, SERVER_JS.removePrefix("/")).isFile
+    /** Both halves must exist: native bun and the unpacked 9Router app. */
+    fun installed(): Boolean = bunBin.isFile && serverJs.isFile
     val log = MutableStateFlow<List<String>>(emptyList())
 
-    private val proot = ProotCommand(paths, prefs)
     @Volatile private var process: Process? = null
     @Volatile private var stopRequested = false
     @Volatile private var installing = false
@@ -100,49 +63,25 @@ class NineRouterController(
     val password: String get() = prefs.ninerouterPassword
     val jwtSecret: String get() = prefs.ninerouterJwt
 
+    private fun nativeEnv(extra: Map<String, String> = emptyMap()): Map<String, String> = buildMap {
+        put("HOME", paths.nativeHome.path)
+        put("TMPDIR", paths.tmp.path)
+        put("PATH", "${paths.nativeBin.path}:/system/bin:/system/xbin")
+        put("LD_LIBRARY_PATH", "${paths.nativeLib.path}:${paths.nativeDir}")
+        put("SSL_CERT_FILE", File(paths.nativeUsr, "data/data/com.termux/files/usr/etc/tls/cert.pem").path)
+        putAll(extra)
+    }
+
     // ---------- install ----------
 
-    /**
-     * Downloads Node.js and 9Router on the Android side and unpacks them into the guest rootfs.
-     * No apt, no npm: both were the source of the previous install failure.
-     */
+    /** Downloads and unpacks the 9Router npm package natively (uses native bun). */
     suspend fun install(onLine: (String) -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
         if (installing) return@withContext false
         installing = true
         try {
-            // 1) Official Node 22 for arm64 (the APK only ships arm64-v8a).
-            state.value = NineRouterState.Installing("Downloading Node.js")
-            val sums = Downloader.getText("$NODE_DIST/SHASUMS256.txt")
-            val (nodeSha, nodeFile) = sums.lineSequence()
-                .map { it.trim().split(Regex("\\s+")) }
-                .filter { it.size == 2 }
-                .firstOrNull { it[1].startsWith("node-v22") && it[1].endsWith("-linux-arm64.tar.gz") }
-                ?.let { it[0] to it[1] }
-                ?: error("The Node.js release index has no linux-arm64 tarball")
-            val nodeTgz = File(paths.downloads, nodeFile)
-            Downloader.fetch("$NODE_DIST/$nodeFile", nodeTgz, nodeSha) { d, t ->
-                state.value = NineRouterState.Installing("Downloading Node.js", frac(d, t), mb(d, t))
+            if (!bunBin.isFile) {
+                error("Native runtime (bun) is not installed yet — install OpenCode runtime first")
             }
-            onLine("Node.js: $nodeFile")
-
-            state.value = NineRouterState.Installing("Unpacking Node.js")
-            val nodeTmp = File(paths.downloads, "node-extract")
-            nodeTmp.deleteRecursively()
-            TarExtractor.extract(nodeTgz, nodeTmp) { d, t ->
-                state.value = NineRouterState.Installing("Unpacking Node.js", frac(d, t))
-            }
-            val node = nodeTmp.walkTopDown().firstOrNull { it.isFile && it.name == "node" && it.parentFile?.name == "bin" }
-                ?: error("No bin/node in the Node.js archive")
-            val nodeDst = paths.host(NODE_BIN)
-            nodeDst.parentFile?.mkdirs()
-            nodeDst.delete()
-            // Same filesystem: rename is instant; copy only if that is refused.
-            if (!node.renameTo(nodeDst)) node.copyTo(nodeDst, overwrite = true)
-            nodeDst.setExecutable(true, false)
-            nodeTmp.deleteRecursively()
-            nodeTgz.delete()
-
-            // 2) The published 9router package: its `app/` folder is a ready Next.js standalone build.
             state.value = NineRouterState.Installing("Downloading 9Router")
             val meta = org.json.JSONObject(Downloader.getText(REGISTRY))
             val version = meta.optString("version", "?")
@@ -166,27 +105,26 @@ class NineRouterController(
             }
             val appSrc = File(nrTmp, "package/app")
             if (!appSrc.isDirectory) error("The 9router package has no app/ directory")
-            val appDst = paths.host(APP_DIR)
-            appDst.parentFile?.mkdirs()
-            appDst.deleteRecursively()
-            // Same filesystem, so this is a rename; copy only if the rename is refused.
-            if (!appSrc.renameTo(appDst)) {
-                appSrc.copyRecursively(appDst, overwrite = true)
-                if (!File(appDst, "custom-server.js").isFile) error("Could not copy the 9Router app into the environment")
+            appDir.parentFile?.mkdirs()
+            appDir.deleteRecursively()
+            if (!appSrc.renameTo(appDir)) {
+                appSrc.copyRecursively(appDir, overwrite = true)
+                if (!serverJs.isFile) error("Could not copy 9Router app into native storage")
                 appSrc.deleteRecursively()
             }
             nrTmp.deleteRecursively()
             nrTgz.delete()
+            dataDir.mkdirs()
 
-            state.value = NineRouterState.Installing("Checking Node.js")
+            state.value = NineRouterState.Installing("Checking native bun")
             val out = StringBuilder()
-            val code = runGuest(listOf(NODE_BIN, "--version"), timeoutSec = 120) { out.appendLine(it); onLine(it) }
-            val nodeVersion = out.toString().trim()
-            if (code != 0 || !nodeVersion.contains(Regex("""v\d+\.\d+\.\d+"""))) {
-                error("Node.js does not start inside the environment (exit $code): ${nodeVersion.takeLast(300)}")
+            val code = runNative(listOf(bunBin.path, "--version"), timeoutSec = 30) { out.appendLine(it); onLine(it) }
+            val bunVer = out.toString().trim()
+            if (code != 0 || bunVer.isBlank()) {
+                error("Native bun failed to start (exit $code): ${bunVer.takeLast(200)}")
             }
-            prefs.ninerouterVersion = "9router $version · $nodeVersion"
-            logLine("Installed 9Router $version with $nodeVersion")
+            prefs.ninerouterVersion = "9router $version · bun $bunVer"
+            logLine("Installed 9Router $version natively with bun $bunVer")
             state.value = NineRouterState.Stopped
             true
         } catch (e: Throwable) {
@@ -198,7 +136,6 @@ class NineRouterController(
         }
     }
 
-    /** Verifies an npm `dist.integrity` value ("sha512-<base64>"). */
     private fun sha512Matches(f: File, integrity: String): Boolean {
         if (!integrity.startsWith("sha512-")) return false
         val md = java.security.MessageDigest.getInstance("SHA-512")
@@ -222,7 +159,6 @@ class NineRouterController(
         var windowStart = System.currentTimeMillis()
         while (isActive && !stopRequested) {
             state.value = NineRouterState.Starting
-            // If a previous instance survived (app restart / crash), reuse it instead of fighting for the port.
             val existing = if (portBusy()) runCatching { healthVersionOrThrow() }.getOrNull() else null
             if (existing != null) {
                 logLine("9Router is already running on port $port: using it")
@@ -240,7 +176,6 @@ class NineRouterController(
             while (isActive && portBusy() && waited < 15_000) { delay(250); waited += 250 }
             if (waited > 0) logLine("Waited ${waited}ms for port $port to be free")
             if (portBusy()) {
-                // Could not kill the holder. If it is a healthy 9Router (an instance from before), use it instead of fighting for the port.
                 val v = runCatching { healthVersionOrThrow() }.getOrNull()
                 if (v != null) {
                     logLine("9Router is already running on port $port: using it")
@@ -252,46 +187,53 @@ class NineRouterController(
                     }
                     continue
                 }
-                logLine("Port $port is still in use by another process. Change the 9Router port in Settings, or stop whatever else is listening on it.")
+                logLine("Port $port is still in use by another process.")
                 state.value = NineRouterState.Crashed("Port $port is already in use")
                 delay(5_000)
                 continue
             }
-            val pb = proot.processBuilder(
-                listOf(
-                    NODE_BIN, "--dns-result-order=ipv4first", "--max-old-space-size=4096",
-                    SERVER_JS,
-                ),
-                cwd = APP_DIR,
-                extraEnv = mapOf(
-                    "PORT" to port.toString(),
-                    "HOSTNAME" to "127.0.0.1",
-                    "INITIAL_PASSWORD" to password,
-                    "JWT_SECRET" to jwtSecret,
-                    "DATA_DIR" to "/root/.9router",
-                    "NODE_ENV" to "production",
-                    "NEXT_TELEMETRY_DISABLED" to "1",
-                    "NO_UPDATE_NOTIFIER" to "true",
-                ),
+            dataDir.mkdirs()
+            val pb = ProcessBuilder(bunBin.path, serverJs.path)
+                .directory(appDir)
+                .redirectErrorStream(true)
+            pb.environment().putAll(
+                nativeEnv(
+                    mapOf(
+                        "PORT" to port.toString(),
+                        "HOSTNAME" to "127.0.0.1",
+                        "INITIAL_PASSWORD" to password,
+                        "JWT_SECRET" to jwtSecret,
+                        "DATA_DIR" to dataDir.path,
+                        "NODE_ENV" to "production",
+                        "NEXT_TELEMETRY_DISABLED" to "1",
+                        "NO_UPDATE_NOTIFIER" to "true",
+                    )
+                )
             )
             val p = try { pb.start() } catch (e: Exception) {
                 state.value = NineRouterState.Crashed("Could not start 9Router: ${e.message}")
                 return@withContext
             }
             process = p
-            val reader = launch { runCatching { p.inputStream.bufferedReader().forEachLine { logLine(it); if (it.contains("EADDRINUSE")) { killLeftover(); p.destroy() } } } }
+            val reader = launch {
+                runCatching {
+                    p.inputStream.bufferedReader().forEachLine {
+                        logLine(it)
+                        if (it.contains("EADDRINUSE")) { killLeftover(); p.destroy() }
+                    }
+                }
+            }
             try {
                 var version: String? = null
                 val deadline = System.currentTimeMillis() + 180_000
                 while (isActive && p.isAlive && System.currentTimeMillis() < deadline && version == null) {
-                    version = try { healthVersionOrThrow() } catch (e: Exception) { null }
+                    version = try { healthVersionOrThrow() } catch (_: Exception) { null }
                     if (version == null) delay(500)
                 }
                 if (version != null) {
                     state.value = NineRouterState.Running(version)
                     failures = 0
                 } else if (p.isAlive) {
-                    // The CLI is up but /api/health never answered in 3 minutes: restart it with the rest of the log.
                     logLine("9Router started but never answered on port $port — restarting")
                     p.destroy()
                 }
@@ -328,21 +270,12 @@ class NineRouterController(
     val serverAlive get() = process != null
 
     fun portBusy(): Boolean = try {
-        java.net.Socket().use { socket -> socket.connect(InetSocketAddress("127.0.0.1", port), 300); true }
+        Socket().use { socket -> socket.connect(InetSocketAddress("127.0.0.1", port), 300); true }
     } catch (_: Exception) { false }
 
-    /** Kill leftover 9Router processes (the CLI and the detached server it spawned). */
+    /** Kill leftover native 9Router processes holding the port. */
     fun killLeftover() {
-        // Host-side kill by socket inode: guest fuser/lsof/ss are often absent in the minimal rootfs,
-        // and the Next child renames itself, so name-based pkill misses it. Map port -> inode -> pid via /proc.
         killPortOwner()
-        runCatching {
-            val p = proot.processBuilder(
-                listOf("/bin/sh", "-c", KILL_SCRIPT, "sh", port.toString()),
-                cwd = "/root",
-            ).start()
-            if (!p.waitFor(8, TimeUnit.SECONDS)) p.destroyForcibly()
-        }
     }
 
     private fun killPortOwner() {
@@ -350,14 +283,14 @@ class NineRouterController(
         val inodes = LinkedHashSet<String>()
         for (f in listOf("/proc/net/tcp", "/proc/net/tcp6")) {
             runCatching {
-                java.io.File(f).forEachLine { line ->
+                File(f).forEachLine { line ->
                     val parts = line.trim().split(Regex("\\s+"))
                     if (parts.size > 9 && parts[1].endsWith(":$hex") && parts[3] == "0A") inodes += parts[9]
                 }
             }
         }
         if (inodes.isEmpty()) return
-        java.io.File("/proc").listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } }?.forEach { proc ->
+        File("/proc").listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } }?.forEach { proc ->
             proc.listFiles()?.forEach { fd ->
                 runCatching {
                     val target = fd.canonicalPath
@@ -391,16 +324,14 @@ class NineRouterController(
     fun startServer() {
         val s = state.value
         if (s is NineRouterState.NotInstalled || s is NineRouterState.Installing) return
-        // The environment (rootfs + proot) is shared with the OpenCode server: without it there is nothing to run in.
-        if (!paths.rootfsReady) {
-            logLine("9Router needs the environment first — install it from Settings → Local server")
+        if (!bunBin.isFile) {
+            logLine("9Router needs the native runtime (bun) first — install it from Settings → Local server")
             return
         }
         userStopped = false
         try {
             ContextCompat.startForegroundService(app, Intent(app, NineRouterService::class.java).setAction(NineRouterService.ACTION_START))
         } catch (e: Throwable) {
-            // A missing manifest entry or a blocked foreground service used to fail silently.
             logLine("Could not start the 9Router service: ${e.message}")
             state.value = NineRouterState.Crashed(e.message ?: "Could not start the 9Router service")
         }
@@ -413,15 +344,16 @@ class NineRouterController(
         if (state.value !is NineRouterState.NotInstalled) state.value = NineRouterState.Stopped
     }
 
-    /** Run a command inside the same Ubuntu guest as the OpenCode server. */
-    suspend fun runGuest(
+    suspend fun runNative(
         argv: List<String>,
-        cwd: String = "/root",
-        timeoutSec: Long = 900,
+        cwd: File = paths.nativeHome,
+        timeoutSec: Long = 120,
         extraEnv: Map<String, String> = emptyMap(),
         onLine: (String) -> Unit = {},
     ): Int = withContext(Dispatchers.IO) {
-        val p = proot.processBuilder(argv, cwd, extraEnv).start()
+        val pb = ProcessBuilder(argv).directory(cwd).redirectErrorStream(true)
+        pb.environment().putAll(nativeEnv(extraEnv))
+        val p = pb.start()
         val rd = launch { runCatching { p.inputStream.bufferedReader().forEachLine { onLine(it); logLine(it) } } }
         val done = try { runInterruptible { p.waitFor(timeoutSec, TimeUnit.SECONDS) } } finally { if (p.isAlive) p.destroyForcibly() }
         if (!done) { rd.cancel(); return@withContext -1 }
@@ -447,7 +379,6 @@ class NineRouterController(
 }
 
 sealed interface NineRouterState {
-    /** Node.js + 9Router are not installed in the environment yet. */
     data object NotInstalled : NineRouterState
     data class Installing(val step: String, val progress: Float? = null, val detail: String = "") : NineRouterState
     data object Stopped : NineRouterState

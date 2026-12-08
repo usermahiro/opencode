@@ -202,7 +202,17 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
                     (if (id in pinned) "Unpin" else "Pin") to { Graph.prefs.togglePin(id) },
                     "Changes" to { showDiff = true },
                     "Fork" to { scope.launch { runCatching { Graph.api.forkSession(id, chat.directory, null) }.getOrNull()?.let { nav.openChat(it.id) } } },
-                    "Compact context" to { scope.launch { runCatching { Graph.api.summarize(id, chat.directory, Graph.prefs.providerId, Graph.prefs.modelId) } } },
+                    "Compact context" to {
+                        scope.launch {
+                            hub.toasts.tryEmit("Compacting context…")
+                            runCatching { Graph.api.summarize(id, chat.directory, Graph.prefs.providerId, Graph.prefs.modelId) }
+                                .onSuccess {
+                                    hub.toasts.tryEmit("Context compacted")
+                                    chat.load()
+                                }
+                                .onFailure { hub.toasts.tryEmit("Compact failed: ${it.message ?: "unknown error"}") }
+                        }
+                    },
                     "Archive" to { scope.launch { runCatching { Graph.api.archiveSession(id, chat.directory) }; nav.pop() } },
                     "Delete" to { confirmDelete = true },
                 )
@@ -317,6 +327,85 @@ fun ChatScreen(id: String, nav: Nav, onMenu: () -> Unit) {
                             val text = state.text.trim()
                             val atts = state.attachments.toList()
                             val e = editing
+                            // Handle built-in OpenCode slash commands directly
+                            if (e == null && atts.isEmpty() && text.startsWith("/")) {
+                                val cmd = text.drop(1).substringBefore(' ').substringBefore('\n').lowercase()
+                                val arg = text.drop(1 + cmd.length).trim()
+                                val handled = when (cmd) {
+                                    "compact", "summarize" -> {
+                                        state.clear()
+                                        scope.launch {
+                                            hub.toasts.tryEmit("Compacting context…")
+                                            runCatching { Graph.api.summarize(id, chat.directory, Graph.prefs.providerId, Graph.prefs.modelId) }
+                                                .onSuccess {
+                                                    hub.toasts.tryEmit("Context compacted")
+                                                    chat.load()
+                                                }
+                                                .onFailure { hub.toasts.tryEmit("Compact failed: ${it.message ?: "unknown error"}") }
+                                        }
+                                        true
+                                    }
+                                    "new", "clear" -> { state.clear(); nav.root(com.celoext.ui.Route.Home); true }
+                                    "undo", "revert" -> {
+                                        state.clear()
+                                        val lastUser = chat.messages.lastOrNull { it.info.isUser }
+                                        if (lastUser == null) {
+                                            hub.toasts.tryEmit("Nothing to undo")
+                                        } else {
+                                            scope.launch {
+                                                runCatching {
+                                                    Graph.api.abort(id, chat.directory)
+                                                    Graph.api.revert(id, chat.directory, lastUser.id)
+                                                    chat.truncateFrom(lastUser.id)
+                                                }.onSuccess { hub.toasts.tryEmit("Reverted last turn") }
+                                                    .onFailure { hub.toasts.tryEmit("Undo failed: ${it.message}") }
+                                            }
+                                        }
+                                        true
+                                    }
+                                    "fork" -> {
+                                        state.clear()
+                                        scope.launch {
+                                            runCatching { Graph.api.forkSession(id, chat.directory, null) }
+                                                .onSuccess { nav.openChat(it.id) }
+                                                .onFailure { hub.toasts.tryEmit("Fork failed: ${it.message}") }
+                                        }
+                                        true
+                                    }
+                                    "diff", "changes" -> { state.clear(); showDiff = true; true }
+                                    "rename" -> {
+                                        state.clear()
+                                        if (arg.isNotBlank()) {
+                                            scope.launch {
+                                                runCatching { Graph.api.renameSession(id, chat.directory, arg) }
+                                                    .onSuccess { hub.toasts.tryEmit("Renamed to $arg") }
+                                                    .onFailure { hub.toasts.tryEmit("Rename failed: ${it.message}") }
+                                            }
+                                        } else {
+                                            rename = true
+                                        }
+                                        true
+                                    }
+                                    "models", "model" -> { state.clear(); nav.push(com.celoext.ui.Route.Models); true }
+                                    "providers", "provider" -> { state.clear(); nav.push(com.celoext.ui.Route.Providers); true }
+                                    "agents", "agent" -> { state.clear(); nav.push(com.celoext.ui.Route.Agents); true }
+                                    "skills" -> { state.clear(); nav.push(com.celoext.ui.Route.Skills); true }
+                                    "settings" -> { state.clear(); nav.push(com.celoext.ui.Route.Settings); true }
+                                    "stop", "abort" -> {
+                                        state.clear()
+                                        scope.launch { runCatching { Graph.api.abort(id, chat.directory) } }
+                                        hub.toasts.tryEmit("Stopped")
+                                        true
+                                    }
+                                    "help" -> {
+                                        state.clear()
+                                        hub.toasts.tryEmit("Commands: /compact /new /undo /fork /diff /rename /models /providers /agents /skills /stop")
+                                        true
+                                    }
+                                    else -> false
+                                }
+                                if (handled) return@ComposerHost
+                            }
                             state.clear(); stick = true; editing = null; sendingNow = true
                             scope.launch {
                                 runCatching { if (e != null) hub.edit(ctx, id, e, text, atts) else hub.send(ctx, id, text, atts) }

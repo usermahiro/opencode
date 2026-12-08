@@ -1,12 +1,10 @@
 package com.celoext.ui.screens
 
-import com.celoext.ui.theme.screenBackdrop
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +28,7 @@ import com.celoext.Graph
 import com.celoext.api.AllProvider
 import com.celoext.api.AuthMethod
 import com.celoext.api.str
+import com.celoext.data.CustomProviders
 import com.celoext.runtime.RuntimeState
 import com.celoext.ui.Nav
 import com.celoext.ui.components.Chip
@@ -47,16 +46,13 @@ import com.celoext.ui.components.TopBar
 import com.celoext.ui.components.Txt
 import com.celoext.ui.theme.Ic
 import com.celoext.ui.theme.Oc
+import com.celoext.ui.theme.screenBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val popular = listOf("opencode-go", "opencode", "anthropic", "openai", "github-copilot", "google", "openrouter", "xai", "deepseek", "groq", "mistral", "zai", "moonshotai")
+/** Curated built-in server providers kept in the UI. */
+private val allowedServerProviders = listOf("opencode", "opencode-go", "google")
 
-/**
- * Providers live on the server, local or remote. When the local one is still booting, a call fails
- * with a socket error ("Failed to connect to /127.0.0.1:4096") that says nothing to the user, and
- * the screen used to end up empty with no way to tell why.
- */
 private fun serverUp(): Boolean = Graph.devices.isRemote || Graph.runtime.state.value is RuntimeState.Running
 
 @Composable
@@ -66,18 +62,14 @@ fun ProvidersScreen(nav: Nav) {
     val connected by Graph.catalog.providers.collectAsState()
     var all by remember { mutableStateOf<List<AllProvider>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var query by remember { mutableStateOf("") }
     var connect by remember { mutableStateOf<AllProvider?>(null) }
     var disconnect by remember { mutableStateOf<String?>(null) }
-    var kamihub by remember { mutableStateOf(false) }
+    var customSheet by remember { mutableStateOf<CustomProviders.Preset?>(null) }
     var ninerouter by remember { mutableStateOf(false) }
 
     suspend fun load() { all = runCatching { Graph.api.allProviders().all }.getOrDefault(emptyList()); loading = false }
     LaunchedEffect(Unit) { load() }
 
-    // Opening this screen during boot used to leave the list empty for good: the request had failed
-    // while the server was still starting and nothing tried again. The user saw no providers at all
-    // and could not add a key.
     val rt by Graph.runtime.state.collectAsState()
     LaunchedEffect(rt) {
         if (rt !is RuntimeState.Running) return@LaunchedEffect
@@ -87,24 +79,26 @@ fun ProvidersScreen(nav: Nav) {
     val serverDown = !serverUp()
 
     val connectedIds = connected.map { it.id }.toSet()
-    val kami = com.celoext.data.CustomProviders.ATMOKAMIHUB
-    val nr = com.celoext.data.CustomProviders.NINEROUTER(Graph.ninerouter.port)
-    val showKamihub = kami.id !in connectedIds && (query.isBlank() || kami.name.contains(query, true) || kami.id.contains(query, true))
-    val showNineRouter = nr.id !in connectedIds && (query.isBlank() || nr.name.contains(query, true) || nr.id.contains(query, true))
-    // Kamihub and 9Router have their own rows (they need a key and register their models), so they are not listed twice
-    val available = all.filter { it.id !in connectedIds && it.id != kami.id && it.id != nr.id && (query.isBlank() || it.name.contains(query, true) || it.id.contains(query, true)) }
-        .sortedWith(compareBy({ popular.indexOf(it.id).let { i -> if (i < 0) 999 else i } }, { it.name.lowercase() }))
+    val nr = CustomProviders.NINEROUTER(Graph.ninerouter.port)
+    val xiangphi = CustomProviders.XIANGPHI
+    val dkey = CustomProviders.DKEY
+
+    val serverAvailable = allowedServerProviders.mapNotNull { id ->
+        if (id in connectedIds) null
+        else all.firstOrNull { it.id == id } ?: AllProvider(
+            id = id,
+            name = when (id) {
+                "opencode" -> "OpenCode"
+                "opencode-go" -> "OpenCode Go"
+                "google" -> "Google"
+                else -> id
+            },
+        )
+    }
 
     Column(Modifier.fillMaxSize().screenBackdrop("ProvidersScreen1")) {
         TopBar("Providers", left = { IconBtn(Ic.Back, { nav.pop() }) })
         LazyColumn(Modifier.weight(1f).navigationBarsPadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp)) {
-            item {
-                Box(Modifier.padding(top = 4.dp)) {
-                    SettingsGroup {
-                        SettingsRow("Free models", subtitle = "Copilot, or no account at all", icon = Ic.Sparkle, chevron = true, onClick = { nav.push(com.celoext.ui.Route.Login) })
-                    }
-                }
-            }
             item { SectionLabel("Connected") }
             item {
                 if (connected.isEmpty()) Txt("Nothing connected yet", Modifier.padding(horizontal = 20.dp), size = 16.sp, color = c.textDim)
@@ -117,24 +111,27 @@ fun ProvidersScreen(nav: Nav) {
                     }
                 }
             }
-            item {
-                SectionLabel("Add provider")
-                Box(Modifier.padding(horizontal = 16.dp)) { OcTextField(query, { query = it }, placeholder = "Search providers") }
-                Spacer(Modifier.height(12.dp))
-            }
+            item { SectionLabel("Providers") }
             if (loading) item { Box(Modifier.fillMaxWidth().padding(24.dp)) { Spinner(26.dp) } }
             if (!loading && all.isEmpty() && serverDown) item {
                 Txt(
-                    "The provider list comes from the local server and it is not running yet. Start it in Settings → Local server, then come back to this screen.",
+                    "The local server is not running yet. Start it in Settings → OpenCode → Local server, then come back.",
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp), size = 15.sp, color = c.textDim, lineHeight = 21.sp,
                 )
             }
             item {
                 SettingsGroup {
-                    if (showKamihub) SettingsRow(kami.name, subtitle = "kamihub.us.ci · OpenAI-compatible", icon = Ic.Plus, chevron = true, onClick = { kamihub = true })
-                    if (showNineRouter) SettingsRow(nr.name, subtitle = "localhost:${Graph.ninerouter.port} · this phone", icon = Ic.Router, chevron = true, onClick = { ninerouter = true })
-                    available.take(60).forEach { p ->
+                    serverAvailable.forEach { p ->
                         SettingsRow(p.name.ifBlank { p.id }, subtitle = p.id, icon = Ic.Plus, chevron = true, onClick = { connect = p })
+                    }
+                    if (nr.id !in connectedIds) {
+                        SettingsRow(nr.name, subtitle = "localhost:${Graph.ninerouter.port} · local gateway", icon = Ic.Router, chevron = true, onClick = { ninerouter = true })
+                    }
+                    if (xiangphi.id !in connectedIds) {
+                        SettingsRow(xiangphi.name, subtitle = "api.xingchiapi.com · ${xiangphi.explicitModels.size} GPT models", icon = Ic.Sparkle, chevron = true, onClick = { customSheet = xiangphi })
+                    }
+                    if (dkey.id !in connectedIds) {
+                        SettingsRow(dkey.name, subtitle = "dkey.my.id · DeepSeek v4.1 Flash", icon = Ic.Key, chevron = true, onClick = { customSheet = dkey })
                     }
                 }
             }
@@ -144,17 +141,48 @@ fun ProvidersScreen(nav: Nav) {
     connect?.let { p ->
         ConnectSheet(p, onDone = { connect = null; scope.launch { load() } })
     }
-    if (kamihub) AtmoKamiHubSheet(onDone = { kamihub = false; scope.launch { load() } })
+    customSheet?.let { preset ->
+        CustomPresetSheet(preset, onDone = { customSheet = null; scope.launch { load() } })
+    }
     if (ninerouter) NineRouterSheet(nav, onDone = { ninerouter = false; scope.launch { load() } })
     disconnect?.let { id ->
         OcDialog("Disconnect $id?", { disconnect = null }, "Disconnect", {
             disconnect = null
             scope.launch {
-                if (id == com.celoext.data.FreeModels.COPILOT_ID || id == com.celoext.data.FreeModels.POLLINATIONS_ID) com.celoext.data.FreeModels.disable(id)
-                else runCatching { Graph.api.removeProvider(id) }
+                runCatching { Graph.api.removeProvider(id) }
                 Graph.catalog.refresh(); load()
             }
         }, danger = true) { Txt("Stored credentials for this provider are removed from the phone.", size = 16.sp, color = Oc.c.textDim) }
+    }
+}
+
+@Composable
+private fun CustomPresetSheet(p: CustomProviders.Preset, onDone: () -> Unit) {
+    val c = Oc.c
+    val scope = rememberCoroutineScope()
+    var key by remember(p.id) { mutableStateOf(p.defaultApiKey) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    OcSheet(onDone, p.name, skipHalf = false) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Txt("Gateway: ${p.baseUrl} (${p.explicitModels.size} models)", size = 14.sp, color = c.textDim)
+            Txt("API key", size = 16.sp, color = c.textDim)
+            OcTextField(key, { key = it }, placeholder = "Paste API key", password = true, mono = true)
+            Pill(if (busy) "Connecting…" else "Connect", {
+                busy = true; error = null
+                scope.launch {
+                    runCatching { CustomProviders.connect(p, key) }.onSuccess { r ->
+                        Graph.chats.toasts.tryEmit("${p.name} connected (${r.count} models)")
+                        onDone()
+                    }.onFailure { e ->
+                        error = if (serverUp()) e.message else "Local server is not running yet."
+                    }
+                    busy = false
+                }
+            }, enabled = key.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth())
+            error?.let { Txt(it, size = 15.sp, color = c.danger) }
+        }
     }
 }
 
@@ -186,14 +214,14 @@ private fun ConnectSheet(p: AllProvider, onDone: () -> Unit) {
                     Txt(m.label.ifBlank { "API key" }, size = 16.sp, color = c.textDim)
                     OcTextField(key, { key = it }, placeholder = "Paste key", password = true, mono = true)
                     if (p.id == "opencode-go" || p.id == "opencode") {
-                        Txt("Get a key at opencode.ai/console (Go and Zen use the same console).", size = 14.sp, color = c.textDim)
+                        Txt("Get a key at opencode.ai/console.", size = 14.sp, color = c.textDim)
                         SmallButton("Open console", { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://opencode.ai/console")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
                     }
                     Pill(if (busy) "Connecting…" else "Connect", {
                         busy = true; error = null
                         scope.launch {
                             runCatching { Graph.api.setApiKey(p.id, key.trim()) }.onSuccess { finish() }.onFailure { e ->
-                                error = if (serverUp()) e.message else "The local server is not running yet. Start it in Settings → Local server, then try again."
+                                error = if (serverUp()) e.message else "Local server is not running yet."
                             }
                             busy = false
                         }
@@ -233,46 +261,12 @@ private fun ConnectSheet(p: AllProvider, onDone: () -> Unit) {
 }
 
 @Composable
-private fun AtmoKamiHubSheet(onDone: () -> Unit) {
-    val c = Oc.c
-    val scope = rememberCoroutineScope()
-    val p = com.celoext.data.CustomProviders.ATMOKAMIHUB
-    var key by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    OcSheet(onDone, p.name, skipHalf = false) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Txt("OpenAI-compatible gateway at ${p.baseUrl}. The key is checked with a test message, then the model list is fetched.", size = 14.sp, color = c.textDim)
-            Txt("API key", size = 16.sp, color = c.textDim)
-            OcTextField(key, { key = it }, placeholder = "Paste key", password = true, mono = true)
-            Pill(if (busy) "Testing the key…" else "Connect", {
-                busy = true; error = null
-                scope.launch {
-                    runCatching { com.celoext.data.CustomProviders.connect(p, key) }
-                        .onSuccess { r ->
-                            Graph.chats.toasts.tryEmit(
-                                if (r.warning == null) "${p.name} connected · ${r.model.substringAfterLast('/')}"
-                                else "${p.name} added, but ${r.warning}",
-                            )
-                            onDone()
-                        }
-                        .onFailure { error = it.message ?: "Could not connect" }
-                    busy = false
-                }
-            }, enabled = key.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth())
-            error?.let { Txt(it, size = 15.sp, color = c.danger) }
-        }
-    }
-}
-
-@Composable
 private fun NineRouterSheet(nav: Nav, onDone: () -> Unit) {
     val c = Oc.c
     val scope = rememberCoroutineScope()
-    val nr = Graph.ninerouter
-    val st by nr.state.collectAsState()
-    val p = com.celoext.data.CustomProviders.NINEROUTER(nr.port)
+    val state by Graph.ninerouter.state.collectAsState()
+    val running = state is com.celoext.runtime.NineRouterState.Running
+    val p = CustomProviders.NINEROUTER(Graph.ninerouter.port)
     var key by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -280,53 +274,25 @@ private fun NineRouterSheet(nav: Nav, onDone: () -> Unit) {
     OcSheet(onDone, p.name, skipHalf = false) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Txt(
-                "Local gateway at ${p.baseUrl}. Get an API key from its dashboard (Endpoint → API keys); the key is checked with a test message, then the model list is fetched.",
-                size = 14.sp, color = c.textDim, lineHeight = 20.sp,
+                if (running) "Local 9Router gateway is running at ${p.baseUrl}. Paste an API key from its dashboard."
+                else "9Router runs on this phone at ${p.baseUrl}. Start it first in Settings → 9Router.",
+                size = 14.sp, color = c.textDim,
             )
-            when {
-                st is com.celoext.runtime.NineRouterState.Running -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SmallButton("Open dashboard", { nav.push(com.celoext.ui.Route.Preview(nr.dashboardUrl, null)) }, filled = true)
-                }
-                st is com.celoext.runtime.NineRouterState.Installing -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Txt((st as com.celoext.runtime.NineRouterState.Installing).step + "…", size = 15.sp, color = c.warn)
-                }
-                st is com.celoext.runtime.NineRouterState.Starting -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Txt("Starting 9Router…", size = 15.sp, color = c.warn)
-                }
-                !nr.installed() -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Txt("The 9Router server isn't installed yet.", size = 15.sp, color = c.warn)
-                    SmallButton("Install", {
-                        scope.launch {
-                            val ok = nr.install()
-                            if (ok) nr.startServer()
-                        }
-                    }, filled = true)
-                }
-                else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Txt(
-                        (st as? com.celoext.runtime.NineRouterState.Crashed)?.message ?: "The 9Router server is not running.",
-                        size = 15.sp, color = c.warn,
-                    )
-                    SmallButton("Start", { nr.startServer() }, filled = true)
-                }
+            if (!running) {
+                SmallButton("Open 9Router settings", { onDone(); nav.push(com.celoext.ui.Route.NineRouter) })
             }
             Txt("API key", size = 16.sp, color = c.textDim)
-            OcTextField(key, { key = it }, placeholder = "Paste key", password = true, mono = true)
-            Pill(if (busy) "Testing the key…" else "Connect", {
+            OcTextField(key, { key = it }, placeholder = "Paste key from 9Router", password = true, mono = true)
+            Pill(if (busy) "Testing key…" else "Connect", {
                 busy = true; error = null
                 scope.launch {
-                    runCatching { com.celoext.data.CustomProviders.connect(p, key) }
-                        .onSuccess { r ->
-                            Graph.chats.toasts.tryEmit(
-                                if (r.warning == null) "${p.name} connected · ${r.model.substringAfterLast('/')}"
-                                else "${p.name} added, but ${r.warning}",
-                            )
-                            onDone()
-                        }
-                        .onFailure { error = it.message ?: "Could not connect" }
+                    runCatching { CustomProviders.connect(p, key) }.onSuccess { r ->
+                        Graph.chats.toasts.tryEmit("${p.name} connected (${r.count} models)")
+                        onDone()
+                    }.onFailure { e -> error = e.message }
                     busy = false
                 }
-            }, enabled = key.isNotBlank() && !busy && st is com.celoext.runtime.NineRouterState.Running, modifier = Modifier.fillMaxWidth())
+            }, enabled = key.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth())
             error?.let { Txt(it, size = 15.sp, color = c.danger) }
         }
     }

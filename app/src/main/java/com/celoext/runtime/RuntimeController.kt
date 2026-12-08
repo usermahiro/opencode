@@ -49,14 +49,31 @@ class RuntimeController(
         class Deb(val name: String, val path: String, val sha: String) {
             val urls get() = TERMUX_HOSTS.map { "$it/$path" }
         }
-        // Without these the agent loses fast grep, but opencode itself still starts, so a failed
+        // Without these the agent loses extra CLI tools, but opencode itself still starts, so a failed
         // download must not abort the whole setup.
-        val OPTIONAL_DEBS = setOf("ripgrep", "pcre2")
+        val OPTIONAL_DEBS = setOf(
+            "ripgrep", "pcre2", "bash", "curl", "ca-certificates", "git", "fd", "jq",
+            "unzip", "zip", "tar", "python", "openssh", "sqlite", "tree",
+        )
         val TERMUX_DEBS = listOf(
             Deb("bun", "pool/main/b/bun/bun_1.4.5_aarch64.deb", "ebc12e294c3ee6dde21f8a78c1dd42f3304a599b68ebd074333838cff2d0e880"),
             Deb("libicu", "pool/main/libi/libicu/libicu_79.1_aarch64.deb", "83c980a010e957738e3567127801d66a1b9bd7e404a4fda98788048ee57d606c"),
             Deb("ripgrep", "pool/main/r/ripgrep/ripgrep_15.2.0_aarch64.deb", "38e28bc297000517b24702568a483eca7dc3323eb6bdccc9033f031776bdcc6c"),
             Deb("pcre2", "pool/main/p/pcre2/pcre2_10.49_aarch64.deb", "c27995e5f52b8ecc9b8b3e662eb08e49f82a18bfd3f34343936acc7b23964724"),
+            // Dynamic index-resolved native CLI tools (no Ubuntu rootfs needed)
+            Deb("bash", "", "latest"),
+            Deb("curl", "", "latest"),
+            Deb("ca-certificates", "", "latest"),
+            Deb("git", "", "latest"),
+            Deb("fd", "", "latest"),
+            Deb("jq", "", "latest"),
+            Deb("unzip", "", "latest"),
+            Deb("zip", "", "latest"),
+            Deb("tar", "", "latest"),
+            Deb("python", "", "latest"),
+            Deb("openssh", "", "latest"),
+            Deb("sqlite", "", "latest"),
+            Deb("tree", "", "latest"),
         )
     }
 
@@ -81,35 +98,21 @@ class RuntimeController(
     suspend fun install() = withContext(Dispatchers.IO) {
         if (!ops.beginInstall()) return@withContext
         try {
-            // Rootfs (~800 MB) + OpenCode (~240 MB) + downloads: fail early with a clear message instead of ENOSPC.
-            val root = paths.rootfs.parentFile ?: paths.rootfs
+            // Native-only install (no Ubuntu rootfs): ~400 MB free space is plenty.
+            val root = paths.nativeHome.parentFile ?: paths.rootfs
             val free = runCatching { android.os.StatFs(root.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
-            if (free < 1_500_000_000L) {
-                error("Not enough free space: about 1.5 GB is needed, ${free / (1024 * 1024)} MB is free")
+            if (free < 400_000_000L) {
+                error("Not enough free space: about 400 MB is needed, ${free / (1024 * 1024)} MB is free")
             }
-            step("Preparing", null)
+            step("Preparing native runtime", null)
             paths.libDir.mkdirs()
-            File(paths.nativeDir, "libtalloc.so").copyTo(File(paths.libDir, "libtalloc.so.2"), overwrite = true)
-
-            if (!paths.rootfsReady) {
-                val tgz = File(paths.downloads, "ubuntu-base.tar.gz")
-                step("Downloading environment", 0f)
-                Downloader.fetch(ROOTFS_URL, tgz, ROOTFS_SHA) { d, t -> step("Downloading environment", frac(d, t), mb(d, t)) }
-                step("Unpacking environment", 0f)
-                paths.rootfs.deleteRecursively()
-                val r = TarExtractor.extract(tgz, paths.rootfs) { d, t -> step("Unpacking environment", frac(d, t)) }
-                logLine("rootfs: ${r.files} files, skipped ${r.skipped}")
-                configureRootfs()
-                tgz.delete()
-            }
 
             migrateLegacyHome()
             Vault.restore()
-            // The native home is new even when the old proot home had the skills, so check them
-            // again: seed() keeps existing files and only copies the ones that are missing.
             prefs.seededSkills = ""
             Memory.sync() // copies the default skills and writes their rules into AGENTS.md
             installNative()
+            tryInstallLatestOpenCode()
             nativeSmokeTest()
             // Written only after the bundle starts: a bundle that cannot run is replaced on the next try.
             paths.bundleVersionFile.writeText(OCT_VERSION)
@@ -298,7 +301,13 @@ class RuntimeController(
             return f
         }
         var deb = pinned
-        val f = try {
+        val f = if (pinned.path.isBlank()) {
+            val index = termuxIndex ?: TermuxIndex.fetch(TERMUX_HOSTS).also { termuxIndex = it }
+            val latest = index[pinned.name] ?: error("Package ${pinned.name} not found in Termux index")
+            logLine("termux ${pinned.name}: using ${latest.version} from the repo index")
+            deb = Deb(pinned.name, latest.path, latest.sha256)
+            download(deb)
+        } else try {
             download(pinned)
         } catch (e: IllegalStateException) {
             if (!isGone(e)) throw e
@@ -319,12 +328,49 @@ class RuntimeController(
         f.delete()
     }
 
+    /** Best-effort latest OpenCode v2 install via official script: `curl -fsSL https://opencode.ai/v2/install | bash`. */
+    private fun tryInstallLatestOpenCode() {
+        val bashBin = File(paths.nativeBin, "bash")
+        val curlBin = File(paths.nativeBin, "curl")
+        if (!bashBin.isFile || !curlBin.isFile) {
+            logLine("opencode v2 install: skipped (native curl/bash not present; using native bundle)")
+            return
+        }
+        step("Updating OpenCode (v2 latest)", null)
+        runCatching {
+            val pb = ProcessBuilder(bashBin.path, "-lc", "curl -fsSL https://opencode.ai/v2/install | bash")
+                .directory(paths.nativeHome)
+                .redirectErrorStream(true)
+            pb.environment().putAll(nativeEnv())
+            pb.environment()["OPENCODE_INSTALL_DIR"] = paths.nativeBin.path
+            val p = pb.start()
+            val out = p.inputStream.bufferedReader().readText().takeLast(600)
+            val ok = p.waitFor(90, TimeUnit.SECONDS) && p.exitValue() == 0
+            logLine("opencode v2 install (ok=$ok): ${out.replace("\n", " | ")}")
+        }.onFailure {
+            logLine("opencode v2 install fallback to native bundle: ${it.message}")
+        }
+    }
+
     /** One file that has to exist once a Termux package is unpacked; the marker proves it is complete. */
     private fun debKeyFilePresent(name: String, usrRoot: File): Boolean = when (name) {
         "bun" -> File(usrRoot, "bin/bun").isFile
         "libicu" -> File(usrRoot, "lib").listFiles()?.any { it.name.startsWith("libicuuc.so.") } == true
         "ripgrep" -> File(usrRoot, "bin/rg").isFile
         "pcre2" -> File(usrRoot, "lib/libpcre2-8.so").isFile
+        "bash" -> File(usrRoot, "bin/bash").isFile
+        "curl" -> File(usrRoot, "bin/curl").isFile
+        "ca-certificates" -> File(usrRoot, "etc/tls/cert.pem").isFile
+        "git" -> File(usrRoot, "bin/git").isFile
+        "fd" -> File(usrRoot, "bin/fd").isFile
+        "jq" -> File(usrRoot, "bin/jq").isFile
+        "unzip" -> File(usrRoot, "bin/unzip").isFile
+        "zip" -> File(usrRoot, "bin/zip").isFile
+        "tar" -> File(usrRoot, "bin/tar").isFile
+        "python" -> File(usrRoot, "bin/python3").isFile || File(usrRoot, "bin/python").isFile
+        "openssh" -> File(usrRoot, "bin/ssh").isFile
+        "sqlite" -> File(usrRoot, "bin/sqlite3").isFile
+        "tree" -> File(usrRoot, "bin/tree").isFile
         else -> false
     }
 

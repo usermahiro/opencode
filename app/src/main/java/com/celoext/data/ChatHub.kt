@@ -368,6 +368,24 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             ruled[sessionId] = prefs.permissionMode
         }
         val localId = if (keepParts.isEmpty()) chat(sessionId).addLocalUser(text) else null
+        // Server-defined OpenCode slash commands (/name args): try POST /api/session/:id/command first
+        if (text.startsWith("/") && atts.isEmpty() && keepParts.isEmpty()) {
+            val cmdName = text.drop(1).substringBefore(' ').substringBefore('\n')
+            val cmdArgs = text.drop(1 + cmdName.length).trim()
+            val item = Graph.catalog.commands.value.firstOrNull { it.name.equals(cmdName, ignoreCase = true) && it.source == "command" }
+            if (item != null) {
+                sending.update { it + 1 }
+                try {
+                    val ran = api.runCommand(sessionId, dir, item.name, cmdArgs, prefs.providerId, prefs.modelId, prefs.agent)
+                    if (ran) return
+                } catch (e: Exception) {
+                    localId?.let { chat(sessionId).dropLocal(it) }
+                    throw e
+                } finally {
+                    sending.update { it - 1 }
+                }
+            }
+        }
         val text = expandSlash(text)
         // fresh memory goes into the instructions before the request (the agent may have changed it in the last reply)
         if (prefs.memoryEnabled && !Graph.devices.isRemote) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Memory.sync() }

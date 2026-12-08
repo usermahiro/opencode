@@ -232,7 +232,49 @@ class OpenCodeApi(private val prefs: Prefs) {
     }
 
     suspend fun summarize(id: String, directory: String?, providerID: String, modelID: String) {
-        call("POST", "/api/session/$id/compact", loc(directory))
+        val body = buildJsonObject {
+            if (providerID.isNotBlank()) put("providerID", providerID)
+            if (modelID.isNotBlank()) put("modelID", modelID)
+        }
+        try {
+            call("POST", "/api/session/$id/compact", loc(directory), body)
+        } catch (e: ApiException) {
+            if (e.code == 404 || e.code == 405) {
+                call("POST", "/session/$id/summarize", dir(directory), body)
+            } else throw e
+        }
+    }
+
+    suspend fun runCommand(
+        id: String,
+        directory: String?,
+        command: String,
+        arguments: String,
+        providerID: String?,
+        modelID: String?,
+        agent: String?,
+    ): Boolean {
+        val body = buildJsonObject {
+            put("command", command)
+            put("arguments", arguments)
+            if (!providerID.isNullOrBlank() && !modelID.isNullOrBlank()) {
+                put("model", "$providerID/$modelID")
+            }
+            if (!agent.isNullOrBlank()) put("agent", agent)
+        }
+        return try {
+            call("POST", "/api/session/$id/command", loc(directory), body)
+            true
+        } catch (e: ApiException) {
+            if (e.code == 404 || e.code == 405) {
+                try {
+                    call("POST", "/session/$id/command", dir(directory), body)
+                    true
+                } catch (_: ApiException) {
+                    false
+                }
+            } else throw e
+        }
     }
 
     @Suppress("UNUSED_PARAMETER")
@@ -638,6 +680,7 @@ class OpenCodeApi(private val prefs: Prefs) {
             NamedItem(
                 name = c.str("name") ?: "",
                 description = c.str("description"),
+                template = c.str("template"),
                 source = "command",
             )
         }

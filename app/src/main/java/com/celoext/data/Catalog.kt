@@ -13,8 +13,26 @@ import kotlinx.coroutines.launch
 class Catalog(private val api: OpenCodeApi, private val prefs: Prefs, private val events: EventHub) {
     val providers = MutableStateFlow<List<ProviderInfo>>(emptyList())
     val agents = MutableStateFlow<List<AgentInfo>>(emptyList())
+    /** Built-in OpenCode slash commands that work locally in every chat. */
+    val builtinCommands: List<com.celoext.api.NamedItem> = listOf(
+        com.celoext.api.NamedItem("compact", "Compact and summarize session context", source = "builtin"),
+        com.celoext.api.NamedItem("new", "Start a new chat session", source = "builtin"),
+        com.celoext.api.NamedItem("clear", "Start a fresh chat session", source = "builtin"),
+        com.celoext.api.NamedItem("undo", "Revert the last message and file changes", source = "builtin"),
+        com.celoext.api.NamedItem("fork", "Fork this session into a new chat", source = "builtin"),
+        com.celoext.api.NamedItem("diff", "Show file changes in this session", source = "builtin"),
+        com.celoext.api.NamedItem("rename", "Rename this session (/rename new title)", source = "builtin"),
+        com.celoext.api.NamedItem("models", "Switch active model", source = "builtin"),
+        com.celoext.api.NamedItem("providers", "Manage AI providers and API keys", source = "builtin"),
+        com.celoext.api.NamedItem("agents", "Switch active agent", source = "builtin"),
+        com.celoext.api.NamedItem("skills", "Manage skills and commands", source = "builtin"),
+        com.celoext.api.NamedItem("stop", "Stop the current generation", source = "builtin"),
+        com.celoext.api.NamedItem("settings", "Open app settings", source = "builtin"),
+        com.celoext.api.NamedItem("help", "List available slash commands", source = "builtin"),
+    )
+
     /** Commands and skills for the "/" menu in the input. */
-    val commands = MutableStateFlow<List<com.celoext.api.NamedItem>>(emptyList())
+    val commands = MutableStateFlow<List<com.celoext.api.NamedItem>>(builtinCommands)
     val loaded = MutableStateFlow(false)
     private var defaults: Map<String, String> = emptyMap()
 
@@ -38,14 +56,22 @@ class Catalog(private val api: OpenCodeApi, private val prefs: Prefs, private va
         }
         runCatching { agents.value = api.agents().filter { !it.hidden && it.mode != "subagent" } }
         runCatching {
-            val cmds = api.commands()
-            val sks = api.skills()
-            commands.value = (cmds + sks).sortedWith(compareBy({ if (it.source == "skill") 0 else 1 }, { it.name }))
+            val cmds = runCatching { api.commands() }.getOrDefault(emptyList())
+            val sks = runCatching { api.skills() }.getOrDefault(emptyList())
+            val seen = HashSet<String>()
+            val merged = ArrayList<com.celoext.api.NamedItem>()
+            // Built-in OpenCode commands first, then server commands, then skills (deduped by name)
+            (builtinCommands + cmds + sks).forEach { item ->
+                if (item.name.isNotBlank() && seen.add(item.name.lowercase())) merged.add(item)
+            }
+            commands.value = merged.sortedWith(compareBy({
+                when (it.source) { "builtin" -> 0; "command" -> 1; "skill" -> 2; else -> 3 }
+            }, { it.name }))
         }
         ensureSelection()
     }
 
-    private fun rank(id: String) = when (id) { "opencode-go" -> 0; "opencode" -> 1; "anthropic" -> 2; "openai" -> 3; else -> 5 }
+    private fun rank(id: String) = when (id) { "opencode" -> 0; "opencode-go" -> 1; "9router" -> 2; "google" -> 3; "openai" -> 4; "dkey" -> 5; else -> 9 }
 
     fun model(providerId: String, modelId: String): ModelInfo? =
         providers.value.firstOrNull { it.id == providerId }?.models?.get(modelId)
