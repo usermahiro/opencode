@@ -54,7 +54,8 @@ class RuntimeController(
         val OPTIONAL_DEBS = setOf(
             "ripgrep", "pcre2",
             "libandroid-support", "libiconv", "readline", "ncurses", "zlib", "openssl", "libcurl",
-            "libgmp", "libandroid-glob", "libexpat", "libffi", "liblzma", "libbz2", "libzstd", "libnghttp2", "libnghttp3", "libssh2",
+            "libgmp", "libandroid-glob", "libexpat", "libffi", "liblzma", "libbz2", "libzstd",
+            "libnghttp2", "libnghttp3", "libngtcp2", "libssh2", "libidn2", "libunistring", "libpsl", "brotli", "c-ares",
             "bash", "curl", "ca-certificates", "git", "fd", "jq",
             "unzip", "zip", "tar", "python", "nodejs-lts", "openssh", "sqlite", "tree",
             "openjdk-21", "apktool", "jadx", "aapt", "aapt2", "apksigner", "d8", "ecj", "smali", "zipalign",
@@ -74,7 +75,13 @@ class RuntimeController(
             Deb("openssl", "", "latest"),
             Deb("libnghttp2", "", "latest"),
             Deb("libnghttp3", "", "latest"),
+            Deb("libngtcp2", "", "latest"),
             Deb("libssh2", "", "latest"),
+            Deb("libidn2", "", "latest"),
+            Deb("libunistring", "", "latest"),
+            Deb("libpsl", "", "latest"),
+            Deb("brotli", "", "latest"),
+            Deb("c-ares", "", "latest"),
             Deb("libcurl", "", "latest"),
             Deb("libgmp", "", "latest"),
             Deb("libandroid-glob", "", "latest"),
@@ -384,7 +391,7 @@ class RuntimeController(
         }
         step("Updating OpenCode (v2 latest)", null)
         runCatching {
-            val pb = ProcessBuilder(bashBin.path, "-lc", "curl -fsSL https://opencode.ai/v2/install | bash")
+            val pb = ProcessBuilder(bashBin.path, "-c", "curl -fsSL https://opencode.ai/v2/install | bash")
                 .directory(paths.nativeHome)
                 .redirectErrorStream(true)
             pb.environment().putAll(nativeEnv())
@@ -420,7 +427,13 @@ class RuntimeController(
         "libzstd" -> File(usrRoot, "lib/libzstd.so").isFile
         "libnghttp2" -> File(usrRoot, "lib/libnghttp2.so").isFile
         "libnghttp3" -> File(usrRoot, "lib/libnghttp3.so").isFile
+        "libngtcp2" -> File(usrRoot, "lib/libngtcp2.so").isFile
         "libssh2" -> File(usrRoot, "lib/libssh2.so").isFile
+        "libidn2" -> File(usrRoot, "lib/libidn2.so").isFile
+        "libunistring" -> File(usrRoot, "lib/libunistring.so").isFile
+        "libpsl" -> File(usrRoot, "lib/libpsl.so").isFile
+        "brotli" -> File(usrRoot, "lib/libbrotlidec.so").isFile
+        "c-ares" -> File(usrRoot, "lib/libcares.so").isFile
         "bash" -> File(usrRoot, "bin/bash").isFile
         "curl" -> File(usrRoot, "bin/curl").isFile
         "ca-certificates" -> File(usrRoot, "etc/tls/cert.pem").isFile
