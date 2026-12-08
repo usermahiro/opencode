@@ -30,38 +30,25 @@ object CustomProviders {
         val baseUrl: String,
         val exampleModel: String,
         val preferredModel: String = exampleModel,
-        val defaultApiKey: String = "",
         val fallbackModels: List<Pair<String, Int>> = emptyList(),
         val explicitModels: List<ModelSpec> = emptyList(),
         val reasoningEfforts: List<String>? = null,
+        /** Runtime package: chat/completions by default, "/responses" variant for gateways that only serve /v1/responses. */
+        val pkg: String = "@opencode/ai/providers/openai-compatible",
+        /** true = classic opencode.json shape: `provider` + `npm` + `options` (instead of `providers` + `package` + `settings`). */
+        val legacy: Boolean = false,
     )
 
     val XIANGPHI = Preset(
         id = "openai",
         name = "GPT Xiangphi",
         baseUrl = "https://api.xingchiapi.com/v1",
-        exampleModel = "gpt-6",
-        preferredModel = "gpt-6",
-        defaultApiKey = "sk-8b21fa639ca59187d0fe0f1fd7f61d1de5b3f4aa9f0a25cabb04f0ab25137264",
+        exampleModel = "gpt-6.1-sol",
+        preferredModel = "gpt-6.1-sol",
+        pkg = "@opencode/ai/providers/openai-compatible/responses",
         explicitModels = listOf(
-            ModelSpec("gpt-6", "GPT-6 (Astra)", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-6-astra", "GPT-6 Astra", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-5.2", "GPT-5.2", 400_000, 128_000, listOf("low", "medium", "high", "xhigh"), true),
-            ModelSpec("gpt-5.6", "GPT-5.6 (Sol)", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-6.1-terra", "GPT-6.1 Terra", 1_050_000, 128_000, listOf("none", "low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-6.2-sol", "GPT-6.2 Sol", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-6.2-astra", "GPT-6.2 Astra", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
             ModelSpec("gpt-6.1-sol", "GPT-6.1 Sol", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-6-sol", "GPT-6 Sol", 1_050_000, 128_000, listOf("none", "low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-5.6-sol", "GPT-5.6 Sol", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-5.6-terra", "GPT-5.6 Terra", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-6-luna", "GPT-6 Luna", 1_050_000, 128_000, listOf("none", "low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-5.6-luna", "GPT-5.6 Luna", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
-            ModelSpec("gpt-5.5", "GPT-5.5", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh"), true),
-            ModelSpec("gpt-5.4", "GPT-5.4", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh"), true),
-            ModelSpec("gpt-5.4-mini", "GPT-5.4 Mini", 400_000, 128_000, listOf("low", "medium", "high", "xhigh"), true),
-            ModelSpec("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", 128_000, 32_000, listOf("low", "medium", "high", "xhigh"), true),
-            ModelSpec("codex-mini-latest", "Codex Mini", 200_000, 100_000, listOf("low", "medium", "high"), true),
+            ModelSpec("gpt-6.1-astra", "GPT-6.1 Astra", 1_050_000, 128_000, listOf("low", "medium", "high", "xhigh", "max"), true),
         ),
     )
 
@@ -71,9 +58,7 @@ object CustomProviders {
         baseUrl = "https://dkey.my.id/v1",
         exampleModel = "dkey/deepseek-v4.1-flash",
         preferredModel = "dkey/deepseek-v4.1-flash",
-        explicitModels = listOf(
-            ModelSpec("dkey/deepseek-v4.1-flash", "DKEY model", 128_000, 16_384),
-        ),
+        legacy = true,
     )
 
     fun NINEROUTER(port: Int) = Preset(
@@ -122,13 +107,29 @@ object CustomProviders {
         val model = chosen ?: p.preferredModel
         if (!models.has(model)) models.put(model, modelEntry(model, 128_000, 8192, p.reasoningEfforts))
 
-        val block = JSONObject()
-            .put("name", p.name)
-            .put("package", "@opencode/ai/providers/openai-compatible")
-            .put("settings", JSONObject().put("baseURL", p.baseUrl).put("apiKey", key))
-            .put("models", models)
+        val block = if (p.legacy) {
+            JSONObject()
+                .put("npm", "@ai-sdk/openai-compatible")
+                .put("name", p.name)
+                .put("options", JSONObject().put("baseURL", p.baseUrl).put("apiKey", key))
+                .put("models", JSONObject().apply {
+                    models.keys().asSequence().toList().forEach { id ->
+                        put(id, JSONObject().put("name", models.getJSONObject(id).optString("name", id)))
+                    }
+                })
+        } else {
+            JSONObject()
+                .put("name", p.name)
+                .put("package", p.pkg)
+                .put("settings", JSONObject().put("baseURL", p.baseUrl).put("apiKey", key))
+                .put("models", models)
+        }
 
-        FreeModels.apply(p.id, block)
+        FreeModels.apply(
+            p.id, block,
+            namespace = if (p.legacy) "provider" else "providers",
+            extra = if (p.legacy) JSONObject().put("model", "${p.id}/$model") else null,
+        )
         runCatching { Graph.api.setApiKey(p.id, key) }
         runCatching { Graph.api.disposeAll() }
         runCatching { Graph.catalog.refresh() }

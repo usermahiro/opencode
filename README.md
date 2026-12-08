@@ -40,8 +40,8 @@ Settings → **Providers** is streamlined to just the essentials:
 1. **OpenCode** (`opencode` / `opencode-go`)
 2. **9Router** — local AI router gateway running **natively on `bun`** (no Ubuntu rootfs)
 3. **Google**
-4. **GPT Xiangphi** (`https://api.xingchiapi.com/v1` — 18 GPT-5/6/Codex models pre-configured with `store: false` and reasoning variants)
-5. **DKEY** (`https://dkey.my.id/v1` — `dkey/deepseek-v4.1-flash`)
+4. **GPT Xiangphi** (`https://api.xingchiapi.com/v1` — GPT-6.1 Sol and GPT-6.1 Astra, pre-configured with `store: false` and reasoning variants)
+5. **DKEY** (`https://dkey.my.id/v1` — models fetched from `/v1/models`)
 
 ### 100% Native Runtime & CLI Tools (No Ubuntu Rootfs)
 - **No Ubuntu 24.04 download, no proot:** Both OpenCode and 9Router run directly on native Android bionic binaries (~400 MB footprint instead of 1.5+ GB).

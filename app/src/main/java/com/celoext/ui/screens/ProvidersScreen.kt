@@ -160,13 +160,13 @@ fun ProvidersScreen(nav: Nav) {
 private fun CustomPresetSheet(p: CustomProviders.Preset, onDone: () -> Unit) {
     val c = Oc.c
     val scope = rememberCoroutineScope()
-    var key by remember(p.id) { mutableStateOf(p.defaultApiKey) }
+    var key by remember(p.id) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     OcSheet(onDone, p.name, skipHalf = false) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Txt("Gateway: ${p.baseUrl} (${p.explicitModels.size} models)", size = 14.sp, color = c.textDim)
+            Txt("Gateway: ${p.baseUrl}" + if (p.explicitModels.isEmpty()) " (models are fetched from /models)" else " (${p.explicitModels.size} models)", size = 14.sp, color = c.textDim)
             Txt("API key", size = 16.sp, color = c.textDim)
             OcTextField(key, { key = it }, placeholder = "Paste API key", password = true, mono = true)
             Pill(if (busy) "Connecting…" else "Connect", {
